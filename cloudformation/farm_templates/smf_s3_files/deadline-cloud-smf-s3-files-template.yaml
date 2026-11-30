@@ -1,0 +1,462 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: >
+  AWS Deadline Cloud service-managed fleet that mounts an Amazon S3 Files file system through
+  S3 Files Endpoints. Workers connect over IAM-authenticated TLS without a customer VPC, VPC
+  resource endpoint, or AWS RAM share.
+
+  See the README.md included with the CloudFormation template to learn more.
+
+Parameters:
+  ExistingFarmId:
+    Type: String
+    Default: ""
+    AllowedPattern: ^(|farm-[0-9a-f]{32})$
+    Description: >
+      Optional ID of an existing Deadline Cloud farm to add the fleet and queue to. Leave empty to
+      create a new farm.
+  FarmName:
+    Type: String
+    Default: SMF S3 Files Farm
+    Description: Display name for the Deadline Cloud farm. Ignored when ExistingFarmId is set.
+  FleetName:
+    Type: String
+    Default: SMF S3 Files Fleet
+    Description: Display name for the Deadline Cloud fleet.
+  QueueName:
+    Type: String
+    Default: S3 Files Job Queue
+    Description: Display name for the Deadline Cloud queue.
+  MountPath:
+    Type: String
+    Default: /mnt/s3files
+    AllowedPattern: ^/[A-Za-z0-9._/-]+$
+    Description: Absolute path where workers mount the S3 file system.
+  PosixUid:
+    Type: String
+    Default: "2000"
+    AllowedPattern: ^[0-9]+$
+    Description: >
+      POSIX user ID that the access point applies to every file system request. All files that
+      workers create are owned by this user.
+  PosixGid:
+    Type: String
+    Default: "2000"
+    AllowedPattern: ^[0-9]+$
+    Description: POSIX group ID that the access point applies to every file system request.
+  MaxWorkerCount:
+    Type: Number
+    Default: 5
+    Description: Maximum number of worker hosts in the fleet.
+  MinVcpu:
+    Type: Number
+    Default: 2
+    Description: Minimum number of vCPUs for fleet instances.
+  MaxVcpu:
+    Type: Number
+    Default: 4
+    Description: Maximum number of vCPUs for fleet instances.
+  MinMemoryMiB:
+    Type: Number
+    Default: 4096
+    Description: Minimum MiB RAM for fleet instances.
+  MaxMemoryMiB:
+    Type: Number
+    Default: 16384
+    Description: Maximum MiB RAM for fleet instances.
+  InstanceMarketType:
+    Type: String
+    Default: on-demand
+    Description: Whether to use on-demand or spot instances.
+    AllowedValues:
+      - on-demand
+      - spot
+
+Conditions:
+  CreateFarm: !Equals [!Ref ExistingFarmId, ""]
+
+Resources:
+  # S3 bucket that backs the file system. S3 Files requires versioning and SSE-S3 or SSE-KMS.
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt DataBucket.Arn
+              - !Sub ${DataBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # Role that S3 Files assumes to synchronize the file system with the bucket.
+  S3FilesBucketAccessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowS3FilesAssumeRole
+            Effect: Allow
+            Principal:
+              Service: elasticfilesystem.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:s3files:${AWS::Region}:${AWS::AccountId}:file-system/*
+      Policies:
+        - PolicyName: S3FilesBucketAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: S3BucketPermissions
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:ListBucketVersions
+                Resource: !GetAtt DataBucket.Arn
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
+              - Sid: S3ObjectPermissions
+                Effect: Allow
+                Action:
+                  - s3:AbortMultipartUpload
+                  - s3:DeleteObject*
+                  - s3:GetObject*
+                  - s3:List*
+                  - s3:PutObject*
+                Resource: !Sub ${DataBucket.Arn}/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
+              - Sid: EventBridgeManage
+                Effect: Allow
+                Action:
+                  - events:DeleteRule
+                  - events:DisableRule
+                  - events:EnableRule
+                  - events:PutRule
+                  - events:PutTargets
+                  - events:RemoveTargets
+                Resource: !Sub arn:${AWS::Partition}:events:*:*:rule/DO-NOT-DELETE-S3-Files*
+                Condition:
+                  StringEquals:
+                    events:ManagedBy: elasticfilesystem.amazonaws.com
+              - Sid: EventBridgeRead
+                Effect: Allow
+                Action:
+                  - events:DescribeRule
+                  - events:ListRuleNamesByTarget
+                  - events:ListRules
+                  - events:ListTargetsByRule
+                Resource: !Sub arn:${AWS::Partition}:events:*:*:rule/*
+
+  FileSystem:
+    Type: AWS::S3Files::FileSystem
+    DependsOn: DataBucketPolicy
+    Properties:
+      Bucket: !GetAtt DataBucket.Arn
+      RoleArn: !GetAtt S3FilesBucketAccessRole.Arn
+
+  # The access point applies one POSIX identity to every request, so files that jobs write have a
+  # consistent owner regardless of the job user's UID on each worker.
+  AccessPoint:
+    Type: AWS::S3Files::AccessPoint
+    Properties:
+      FileSystemId: !GetAtt FileSystem.FileSystemId
+      PosixUser:
+        Uid: !Ref PosixUid
+        Gid: !Ref PosixGid
+      RootDirectory:
+        Path: /deadline
+        CreationPermissions:
+          OwnerUid: !Ref PosixUid
+          OwnerGid: !Ref PosixGid
+          Permissions: "0775"
+
+  # Deadline Cloud resources
+  DeadlineFarm:
+    Type: AWS::Deadline::Farm
+    Condition: CreateFarm
+    Properties:
+      DisplayName: !Ref FarmName
+
+  FleetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: credentials.deadline.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !If [CreateFarm, !Ref DeadlineFarm, !Sub "arn:${AWS::Partition}:deadline:${AWS::Region}:${AWS::AccountId}:farm/${ExistingFarmId}"]
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AWSDeadlineCloud-FleetWorker
+      Policies:
+        - PolicyName: FleetWorkerLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                Resource: !Sub
+                  - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*:/aws/deadline/${FarmIdValue}/*
+                  - FarmIdValue: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia:
+                      - deadline.amazonaws.com
+              - Effect: Allow
+                Action:
+                  - logs:PutLogEvents
+                  - logs:GetLogEvents
+                Resource: !Sub
+                  - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*:/aws/deadline/${FarmIdValue}/*
+                  - FarmIdValue: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+        # The host configuration script mounts the file system with the fleet role. Access through
+        # S3 Files Endpoints needs each client action under both the s3files and s3files-endpoint
+        # names. Mounting through the access point means ClientRootAccess isn't needed.
+        - PolicyName: S3FilesEndpointMount
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: S3FilesMountSession
+                Effect: Allow
+                Action:
+                  - s3files:CreateMountSession
+                Resource: !GetAtt FileSystem.FileSystemArn
+              # S3 Files authorizes each connection under both names, so requiring the access point
+              # on the s3files actions restricts endpoint connections to the access point too.
+              - Sid: S3FilesClientAccessThroughAccessPoint
+                Effect: Allow
+                Action:
+                  - s3files:ClientMount
+                  - s3files:ClientWrite
+                Resource: !GetAtt FileSystem.FileSystemArn
+                Condition:
+                  ArnEquals:
+                    s3files:AccessPointArn: !GetAtt AccessPoint.AccessPointArn
+              - Sid: S3FilesEndpointClientAccess
+                Effect: Allow
+                Action:
+                  - s3files-endpoint:ClientMount
+                  - s3files-endpoint:ClientWrite
+                Resource: !GetAtt FileSystem.FileSystemArn
+              # The client reads large files directly from the bucket. POSIX permissions don't apply
+              # to these reads, so limit them to the access point's root directory.
+              - Sid: S3FilesDirectBucketRead
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource: !Sub ${DataBucket.Arn}/deadline/*
+              - Sid: S3FilesDirectBucketList
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt DataBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - deadline/*
+
+  QueueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: credentials.deadline.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !If [CreateFarm, !Ref DeadlineFarm, !Sub "arn:${AWS::Partition}:deadline:${AWS::Region}:${AWS::AccountId}:farm/${ExistingFarmId}"]
+      Policies:
+        - PolicyName: QueuePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: JobLogsReadOnly
+                Effect: Allow
+                Action:
+                  - logs:GetLogEvents
+                Resource: !Sub
+                  - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/deadline/${FarmIdValue}/*
+                  - FarmIdValue: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+              - Sid: DeadlineServiceManagedFleetSoftwareAccess
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetObject
+                Resource: "*"
+                Condition:
+                  ArnLike:
+                    s3:DataAccessPointArn:
+                      - !Sub arn:${AWS::Partition}:s3:*:*:accesspoint/deadline-software-*
+                  StringEquals:
+                    s3:AccessPointNetworkOrigin: VPC
+
+  DeadlineFleet:
+    Type: AWS::Deadline::Fleet
+    Properties:
+      DisplayName: !Ref FleetName
+      FarmId: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+      RoleArn: !GetAtt FleetRole.Arn
+      MaxWorkerCount: !Ref MaxWorkerCount
+      MinWorkerCount: 0
+      Configuration:
+        ServiceManagedEc2:
+          InstanceCapabilities:
+            VCpuCount:
+              Min: !Ref MinVcpu
+              Max: !Ref MaxVcpu
+            MemoryMiB:
+              Min: !Ref MinMemoryMiB
+              Max: !Ref MaxMemoryMiB
+            OsFamily: LINUX
+            CpuArchitectureType: x86_64
+          InstanceMarketOptions:
+            Type: !Ref InstanceMarketType
+      HostConfiguration:
+        ScriptBody: !Sub
+          - |
+            #!/bin/bash
+            # Mounts the S3 file system through S3 Files Endpoints with the fleet role.
+            set -euo pipefail
+
+            FILE_SYSTEM_ID="${FileSystemId}"
+            ACCESS_POINT_ID="${AccessPointId}"
+            MOUNT_PATH="${MountPath}"
+            MIN_EFS_UTILS_VERSION=4.0.0
+            AWS_PROFILE_NAME=deadline-fleet-s3files
+            CREDENTIALS_HELPER=/usr/local/sbin/deadline-fleet-role-credentials
+
+            efs_utils_version() {
+              rpm -q --qf '%{VERSION}' amazon-efs-utils 2>/dev/null || echo 0
+            }
+
+            version_at_least() {
+              [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+            }
+
+            # Service-managed fleet AMIs pin the Amazon Linux 2023 release they were built with.
+            # amazon-efs-utils 4.0.0 shipped in release 2023.12.20261119, so install it from the
+            # latest release. This also installs the latest release of any dependencies it needs.
+            echo "Installing amazon-efs-utils from the latest Amazon Linux 2023 release"
+            dnf install -y -q --releasever=latest 'amazon-efs-utils-4.*' python3-botocore
+
+            echo "amazon-efs-utils $(efs_utils_version) installed"
+            if ! version_at_least "$(efs_utils_version)" "$MIN_EFS_UTILS_VERSION"; then
+              echo "ERROR: S3 Files Endpoints need amazon-efs-utils $MIN_EFS_UTILS_VERSION or later."
+              exit 1
+            fi
+
+            # The mount helper, efs-proxy, and the watchdog reauthenticate every few minutes and
+            # don't read credentials from environment variables, so give them a profile whose
+            # credential_process returns the fleet role credentials that the worker agent keeps
+            # refreshed on disk. The file is already in credential_process format.
+            cat > "$CREDENTIALS_HELPER" <<HELPER
+            #!/bin/bash
+            exec cat "/var/lib/deadline/credentials/$DEADLINE_WORKER_ID.json"
+            HELPER
+            chown root:root "$CREDENTIALS_HELPER"
+            chmod 0700 "$CREDENTIALS_HELPER"
+
+            mkdir -p /root/.aws
+            chmod 0700 /root/.aws
+            touch /root/.aws/config
+            if ! grep -q "^\[profile $AWS_PROFILE_NAME\]" /root/.aws/config; then
+              printf '\n[profile %s]\ncredential_process = %s\nregion = %s\n' \
+                "$AWS_PROFILE_NAME" "$CREDENTIALS_HELPER" "${AWS::Region}" >> /root/.aws/config
+            fi
+
+            mkdir -p "$MOUNT_PATH"
+            if mountpoint -q "$MOUNT_PATH"; then
+              echo "$MOUNT_PATH is already mounted"
+            else
+              echo "Mounting $FILE_SYSTEM_ID through access point $ACCESS_POINT_ID at $MOUNT_PATH"
+              env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+                mount -t s3files -o "accesspoint=$ACCESS_POINT_ID,awsprofile=$AWS_PROFILE_NAME" \
+                "$FILE_SYSTEM_ID:/" "$MOUNT_PATH"
+            fi
+            findmnt -T "$MOUNT_PATH"
+          - FileSystemId: !GetAtt FileSystem.FileSystemId
+            AccessPointId: !GetAtt AccessPoint.AccessPointId
+        ScriptTimeoutSeconds: 600
+
+  DeadlineQueue:
+    Type: AWS::Deadline::Queue
+    Properties:
+      DisplayName: !Ref QueueName
+      FarmId: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+      DefaultBudgetAction: NONE
+      RoleArn: !GetAtt QueueRole.Arn
+
+  QueueFleetAssociation:
+    Type: AWS::Deadline::QueueFleetAssociation
+    Properties:
+      FarmId: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+      QueueId: !GetAtt DeadlineQueue.QueueId
+      FleetId: !GetAtt DeadlineFleet.FleetId
+
+Outputs:
+  FarmId:
+    Description: Deadline Cloud farm ID
+    Value: !If [CreateFarm, !GetAtt DeadlineFarm.FarmId, !Ref ExistingFarmId]
+  FleetId:
+    Description: Deadline Cloud fleet ID
+    Value: !GetAtt DeadlineFleet.FleetId
+  QueueId:
+    Description: Deadline Cloud queue ID
+    Value: !GetAtt DeadlineQueue.QueueId
+  DataBucketName:
+    Description: S3 bucket that backs the file system
+    Value: !Ref DataBucket
+  FileSystemId:
+    Description: S3 Files file system ID
+    Value: !GetAtt FileSystem.FileSystemId
+  AccessPointId:
+    Description: S3 Files access point that workers mount
+    Value: !GetAtt AccessPoint.AccessPointId
+  MountPath:
+    Description: Path where workers mount the file system
+    Value: !Ref MountPath
