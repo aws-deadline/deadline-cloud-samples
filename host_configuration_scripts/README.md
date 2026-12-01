@@ -15,6 +15,7 @@ installer examples. Implementation scripts remain inside each sample.
 | [Cinema 4D and Red Giant](cinema4d/) | Installing Cinema 4D with Red Giant plugins | You need Cinema 4D and Maxon plugins on Windows workers |
 | [Docker Engine](docker_engine/) | Installing Docker for CPU-only containers on Amazon Linux 2023 | Jobs run trusted Linux application containers without GPU access |
 | [Docker and NVIDIA Container Toolkit](docker_nvidia_container_toolkit/) | Installing Docker and the NVIDIA runtime on Linux GPU workers | Jobs run GPU-accelerated containers |
+| [Job user UID and GID](job_user_uid_gid/) | Renumbering `job-user` to a chosen UID and GID on Linux workers | Shared storage that authorizes by numeric ID, such as NFS, rejects job files |
 | [Linux font installation](linux_font_installation/) | Downloading fonts from S3 and registering them system-wide | Render applications need studio fonts |
 | [Memory overcommit override](overcommit_override_for_smf/) | Changing `vm.overcommit_memory` on Linux workers | Large attachments or allocations fail despite free memory |
 | [OctaneRender licensing and cuDNN](octane_setup/) | Configuring OctaneRender licensing and dependencies | You are using OctaneRender and need to set up unattended licenses and shared runtime dependencies |
