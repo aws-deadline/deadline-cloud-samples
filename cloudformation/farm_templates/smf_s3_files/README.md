@@ -131,8 +131,10 @@ navigate to the farm, select the "Access management" tab, then "Users", and add 
 
 ## Submit a test job
 
-The [test-job.yaml](test-job.yaml) job template checks that the file system is mounted, then writes
-a file to it and reads the file back.
+The [test-job.yaml](test-job.yaml) job template checks that the file system is mounted and that the
+job user gets permission denied when it tries to read the credentials helper, the mount's AWS
+profile, the worker agent's credentials, and the mount helper's certificates and keys. It then
+writes a file to the file system and reads the file back.
 
 ```bash
 FARM_ID=$(aws cloudformation describe-stacks --stack-name SMF-S3-Files \
@@ -203,7 +205,7 @@ IDs, and the mount path.
   and write it. Use a separate fleet for queues that must not share data.
 * **Fleet role credentials.** The credentials helper is readable and runnable only by root. It
   returns the same fleet role credentials that the host configuration script already receives, and
-  job users can't run it.
+  job users can't run it. The test job fails if the job user can read any of these credentials.
 * **Restricting the network path.** To let the fleet role connect only through S3 Files Endpoints,
   or to deny endpoint access for other principals, use the `s3files:AccessedViaRegionalEndpoint`
   condition key. See
