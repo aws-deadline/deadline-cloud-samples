@@ -43,27 +43,29 @@ The script output goes to the fleet's CloudWatch log group. For details, see
 
 ## The script
 
-[`linux.sh`](linux.sh) takes two settings at the top:
+[`linux.sh`](linux.sh) takes three settings at the top:
 
 ```bash
 NEW_UID=5000
 NEW_GID=5000
+FAIL_EXIT_CODE=0
 ```
 
-Set them to the UID and GID your storage expects. When the script runs, it:
+Set `NEW_UID` and `NEW_GID` to the UID and GID your storage expects. When the script runs, it:
 
 1. Logs the current IDs for `job-user` and `deadline-worker`.
 2. Checks that no other account already uses the target UID or GID. If one does, it stops.
 3. Runs `groupmod` and `usermod` to renumber `job-user` and its primary group.
-4. Re-owns files on the root filesystem that the old UID or GID still owns. `usermod` re-owns only
-   the home directory.
+4. After each command succeeds, re-owns files on the root filesystem that the old GID or UID still
+   owns. `usermod` re-owns only the home directory. If a command fails, the script leaves those
+   files alone, so `job-user` keeps access to them.
 5. Logs the new IDs and one `RESULT:` line: `SUCCESS`, `NO-OP` (already renumbered), or
    `FAILED` with the reason.
-6. Exits 0 in every case, so a failed change doesn't stop the worker starting. Check the `RESULT:`
-   line to confirm the change.
+6. On `FAILED`, exits with `FAIL_EXIT_CODE`. The default of 0 lets the worker start and run jobs
+   under the old IDs, so check the `RESULT:` line to confirm the change.
 
-If you'd rather a worker shut down than run jobs under the wrong IDs, change `exit 0` to `exit 1`
-on the `FAILED` paths. The fleet then replaces a failed worker instead of running jobs on it.
+If you'd rather a worker shut down than run jobs under the wrong IDs, set `FAIL_EXIT_CODE=1`. The
+fleet then replaces a failed worker instead of running jobs on it.
 
 ## Prerequisites
 
