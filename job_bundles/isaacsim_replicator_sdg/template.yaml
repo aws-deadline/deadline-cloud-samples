@@ -1,0 +1,444 @@
+specificationVersion: jobtemplate-2023-09
+# FEATURE_BUNDLE_1 is required to use a format string for an action `timeout`.
+# Without it the service rejects the template, and `openjd check` does NOT catch
+# this - it validates the schema but not the extension requirement.
+extensions:
+- FEATURE_BUNDLE_1
+name: Isaac Sim Replicator SDG
+description: |
+  Domain-randomized synthetic perception data from NVIDIA Isaac Sim Replicator,
+  fanned out over Deadline Cloud workers:
+
+    1 - Generate (xN shards)  ->  2 - Merge
+
+  Each Generate task renders its own deterministically-seeded slice of the
+  dataset into its own directory, because BasicWriter restarts its frame counter
+  at 0 for every instance. Merge renumbers every shard's frames into one flat
+  sdg/dataset/ with a single global index, verifies that every shard reported
+  the frames it was asked for and that no two frames are identical, and fails
+  the job if the dataset came up short.
+
+  Isaac Sim comes from the isaacsim conda package in the deadline-cloud-v2
+  channel, installed by the queue's conda queue environment from the
+  CondaPackages and CondaChannels parameters. The fleet's GPU driver must be
+  `latest` or `grid:r595`; Isaac Sim 6.2 does not run on `grid:r580`.
+
+  The default scene is built entirely from Replicator primitives and references
+  no NVIDIA-authored asset. SceneSource=usd renders a stage you supply through
+  job attachments.
+
+  Set AcceptNvidiaOmniverseLicense to true to accept the NVIDIA Omniverse
+  License Agreement. The job fails without it.
+
+parameterDefinitions:
+
+# --------------------------------------------------------------- license -----
+- name: AcceptNvidiaOmniverseLicense
+  type: STRING
+  default: 'false'
+  allowedValues: ['false', 'true']
+  description: Set to true to accept the NVIDIA Omniverse License Agreement.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: Accept NVIDIA Omniverse License
+    groupLabel: License
+
+# -------------------------------------------------------------- software -----
+- name: CondaPackages
+  type: STRING
+  default: isaacsim=6.2
+  description: >-
+    Conda packages for the queue's conda queue environment to install. isaacsim
+    bundles its own CPython and pip dependencies, so add nothing else unless your
+    scene needs it.
+  userInterface:
+    control: LINE_EDIT
+    label: Conda packages
+    groupLabel: Software
+- name: CondaChannels
+  type: STRING
+  default: deadline-cloud-v2
+  description: >-
+    Conda channels for CondaPackages. isaacsim is in the deadline-cloud-v2
+    channel, which service-managed fleets can read.
+  userInterface:
+    control: LINE_EDIT
+    label: Conda channels
+    groupLabel: Software
+
+# --------------------------------------------------------------- dataset -----
+- name: SdgFrames
+  type: INT
+  default: 256
+  minValue: 1
+  maxValue: 200000
+  description: >-
+    Total frames across all shards. Split evenly over SdgShards; any remainder
+    goes to the earlier shards, so the total is exact.
+  userInterface:
+    control: SPIN_BOX
+    label: Total frames
+    groupLabel: Dataset
+- name: SdgShards
+  type: INT
+  default: 4
+  minValue: 1
+  maxValue: 100
+  description: >-
+    Parallel Generate tasks. Each pays its own Kit boot and, on a cold worker, a
+    first render that compiles RTX shaders for several minutes. Aim for at least
+    a few dozen frames per shard.
+  userInterface:
+    control: SPIN_BOX
+    label: Shards
+    groupLabel: Dataset
+- name: SdgBaseSeed
+  type: INT
+  default: 30001
+  description: >-
+    Shard N uses SdgBaseSeed + (N-1)*1000. The stride keeps each shard's seed
+    neighborhood disjoint whatever the frames-per-shard works out to. Same seed
+    reproduces the same scene CONFIGURATION; pixels are not bit-identical
+    because DLSS and DLAA are temporal.
+  userInterface:
+    control: SPIN_BOX
+    label: Base seed
+    groupLabel: Dataset
+
+# ----------------------------------------------------------------- scene -----
+- name: SceneSource
+  type: STRING
+  default: primitives
+  allowedValues: [primitives, usd]
+  description: >-
+    primitives: cubes, spheres, cylinders, cones and tori on a plane, with
+    randomized pose, color and lighting. References no NVIDIA asset.
+    usd: your own stage, supplied through SceneUsd and delivered by job
+    attachments.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: Scene source
+    groupLabel: Scene
+- name: SceneUsd
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: ""
+  description: >-
+    Required when SceneSource is usd, ignored otherwise. The stage is referenced
+    into the Replicator scene rather than opened as the stage, so this sample's
+    camera and lighting randomization still apply.
+
+    Every layer and texture the stage depends on must arrive with it, so build
+    asset_references.yaml from UsdUtils.ComputeAllDependencies. The Generate step
+    refuses to start when any reference dangles, because a stage whose references
+    do not resolve still opens and renders nothing.
+
+    omniverse:// paths do not resolve on a worker, because there is no Nucleus.
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: Scene USD
+    groupLabel: Scene
+    fileFilters:
+    - label: USD stages
+      patterns: ["*.usd", "*.usda", "*.usdc", "*.usdz"]
+- name: SceneUsdSha256
+  type: STRING
+  default: ""
+  description: >-
+    Optional. SHA-256 of the stage the submitter exported. When set, Generate
+    recomputes it and refuses to render anything else. Covers the stage file
+    only, not textures, MDL or referenced layers. Leave empty to skip.
+  userInterface:
+    control: LINE_EDIT
+    label: Scene USD SHA-256
+    groupLabel: Scene
+- name: SceneUsdClass
+  type: STRING
+  default: asset
+  minLength: 1
+  description: >-
+    Semantic class applied to the referenced stage when it carries no semantics
+    of its own. Replicator's bounding-box and segmentation annotators emit
+    nothing for unlabeled geometry. Stages that already declare semantics keep
+    them.
+  userInterface:
+    control: LINE_EDIT
+    label: Scene USD semantic class
+    groupLabel: Scene
+- name: SdgObjects
+  type: INT
+  default: 6
+  minValue: 1
+  maxValue: 50
+  description: Randomized foreground objects (primitives scene only).
+  userInterface:
+    control: SPIN_BOX
+    label: Objects
+    groupLabel: Scene
+
+# --------------------------------------------------------------- render ------
+- name: Width
+  type: INT
+  default: 640
+  minValue: 64
+  maxValue: 3840
+  userInterface: {control: SPIN_BOX, label: Width, groupLabel: Render}
+- name: Height
+  type: INT
+  default: 480
+  minValue: 64
+  maxValue: 2160
+  userInterface: {control: SPIN_BOX, label: Height, groupLabel: Render}
+- name: RtSubframes
+  type: INT
+  default: 8
+  minValue: 1
+  maxValue: 64
+  description: >-
+    Render subframes per capture. NVIDIA documents a floor of 2 when randomized
+    materials load late; higher values remove ghosting between randomizations
+    at linear cost.
+  userInterface: {control: SPIN_BOX, label: RT subframes, groupLabel: Render}
+- name: AntiAliasing
+  type: STRING
+  default: DLAA
+  allowedValues: [DLAA, DLSS]
+  description: >-
+    Isaac Sim 6.x renders cameras with Real-Time 2.0, which denoises only
+    through DLSS or DLAA. FXAA, TAA or no anti-aliasing leave per-pixel speckle
+    on every frame, so they are not offered.
+  userInterface: {control: DROPDOWN_LIST, label: Anti-aliasing, groupLabel: Render}
+- name: Annotators
+  type: STRING
+  default: rgb,bounding_box_2d_tight,semantic_segmentation
+  description: >-
+    Comma-separated. Roughly 0.2-0.45 MB/frame at 640x480 with this default set.
+    Adding distance_to_camera costs ~1.2 MiB/frame and normals ~4.7 MiB/frame,
+    so leave those off unless you need them.
+  userInterface:
+    control: LINE_EDIT
+    label: Annotators
+    groupLabel: Render
+
+# ------------------------------------------------------------------ paths ----
+- name: OutputDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: INOUT
+  default: output
+  description: >-
+    Shared work dir. Generate writes sdg/sdgNN/ plus sdg/sdgNN.json; Merge
+    writes sdg/dataset/ and sdg_summary.json. The bundle ships output/.keep,
+    because job attachments does not sync an INOUT directory that is empty at
+    submit.
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: Output directory
+    groupLabel: Paths
+- name: ScriptDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: scripts
+  description: >-
+    Bundled Python scripts - generate_sdg.py, sdg_scene.py and
+    merge_sdg.py.
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: Script directory
+    groupLabel: Paths
+
+# ----------------------------------------------------------------- limits ----
+- name: StepTimeoutSeconds
+  type: INT
+  default: 3600
+  minValue: 60
+  maxValue: 43200
+  description: >-
+    Per-task wall clock. A cold worker spends several minutes compiling RTX
+    shaders before the first frame, so do not set this tight.
+  userInterface:
+    control: SPIN_BOX
+    label: Step timeout (s)
+    groupLabel: Limits
+
+jobEnvironments:
+- name: SessionScratch
+  description: >-
+    Service-managed fleet workers mount /tmp as a 16 GiB tmpfs, so point
+    temporary files and pip/uv caches at the session directory on disk.
+  variables:
+    PYTHONUNBUFFERED: "1"
+  script:
+    actions:
+      onEnter:
+        command: bash
+        args: ["{{Env.File.Enter}}"]
+    embeddedFiles:
+    - name: Enter
+      type: TEXT
+      data: |
+        set -euo pipefail
+        SCRATCH='{{Session.WorkingDirectory}}/scratch'
+        mkdir -p "$SCRATCH/tmp" "$SCRATCH/pip-cache" "$SCRATCH/uv-cache"
+        echo "openjd_env: TMPDIR=$SCRATCH/tmp"
+        echo "openjd_env: PIP_CACHE_DIR=$SCRATCH/pip-cache"
+        echo "openjd_env: UV_CACHE_DIR=$SCRATCH/uv-cache"
+
+steps:
+
+# ============================================================== 1 - Generate =
+- name: 1 - Generate
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: ShardIndex
+      type: INT
+      range: "1-{{Param.SdgShards}}"
+  hostRequirements:
+    attributes:
+    - {name: attr.worker.os.family, anyOf: [linux]}
+    - {name: attr.worker.cpu.arch, anyOf: [x86_64]}
+    amounts:
+    # Isaac Sim's RTX renderer needs RT Cores. A100/H100 are unsupported even
+    # headless, so the fleet must offer g5/g6/g6e class accelerators.
+    - {name: amount.worker.gpu, min: 1}
+    - {name: amount.worker.vcpu, min: 8}
+    # Workers allow committing only about half their RAM, and Kit plus the RTX
+    # renderer need well over 8 GiB. Raise to 65536 for heavy USD scenes.
+    - {name: amount.worker.memory, min: 32768}
+  script:
+    actions:
+      onRun:
+        command: bash
+        args: ["{{Task.File.Run}}"]
+        timeout: "{{Param.StepTimeoutSeconds}}"
+    embeddedFiles:
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        if [ '{{Param.AcceptNvidiaOmniverseLicense}}' != 'true' ]; then
+          echo 'Set AcceptNvidiaOmniverseLicense to true to accept the NVIDIA Omniverse License Agreement.' >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+
+        SHARD={{Task.Param.ShardIndex}}
+        TOTAL_FRAMES={{Param.SdgFrames}}
+        SHARDS={{Param.SdgShards}}
+        OUT='{{Param.OutputDir}}'
+        SCRIPT_DIR='{{Param.ScriptDir}}'
+        LABEL=$(printf 'sdg%02d' "$SHARD")
+
+        # Before the frame split, because the zero-frame branch below writes a
+        # summary here and exits.
+        mkdir -p "${OUT}/sdg" "${OUT}/logs"
+
+        # Split frames exactly: the first (TOTAL % SHARDS) shards take one extra,
+        # so the shard totals always sum to SdgFrames.
+        BASE=$(( TOTAL_FRAMES / SHARDS ))
+        REM=$(( TOTAL_FRAMES % SHARDS ))
+        if [ "$SHARD" -le "$REM" ]; then
+            FRAMES=$(( BASE + 1 ))
+            OFFSET=$(( (SHARD - 1) * (BASE + 1) ))
+        else
+            FRAMES=$BASE
+            OFFSET=$(( REM * (BASE + 1) + (SHARD - 1 - REM) * BASE ))
+        fi
+        if [ "$FRAMES" -le 0 ]; then
+            echo "Shard ${SHARD} has no frames (SdgShards > SdgFrames); nothing to do."
+            printf '{"shard":"%s","frames":0,"frame_offset":%d,"seed":0}\n' \
+                "$LABEL" "$OFFSET" > "${OUT}/sdg/${LABEL}.json"
+            exit 0
+        fi
+        SEED=$(( {{Param.SdgBaseSeed}} + (SHARD - 1) * 1000 ))
+        echo "shard=${LABEL} frames=${FRAMES} offset=${OFFSET} seed=${SEED}"
+        nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+
+        # The isaacsim conda package's activation sets ISAACSIM_PATH and puts its
+        # own CPython first on PATH. Without them, the queue has no conda queue
+        # environment or it ignored CondaPackages.
+        if [ -z "${CONDA_PREFIX:-}" ] || [ ! -d "${ISAACSIM_PATH:-/nonexistent}" ]; then
+            echo "openjd_fail: no isaacsim conda environment is active. The queue needs a" \
+                 "conda queue environment that installs CondaPackages from CondaChannels." >&2
+            exit 1
+        fi
+        echo "interpreter: $(command -v python)  ISAACSIM_PATH=${ISAACSIM_PATH}"
+
+        # The pipeline's status is generate_sdg.py's, not tee's (pipefail).
+        python "${SCRIPT_DIR}/generate_sdg.py" \
+            --output-dir "$OUT" \
+            --frames "$FRAMES" \
+            --frame-offset "$OFFSET" \
+            --seed "$SEED" \
+            --shard-label "$LABEL" \
+            --width {{Param.Width}} \
+            --height {{Param.Height}} \
+            --rt-subframes {{Param.RtSubframes}} \
+            --anti-aliasing '{{Param.AntiAliasing}}' \
+            --annotators '{{Param.Annotators}}' \
+            --scene-source '{{Param.SceneSource}}' \
+            --objects {{Param.SdgObjects}} \
+            --scene-usd '{{Param.SceneUsd}}' \
+            --scene-usd-class '{{Param.SceneUsdClass}}' \
+            --scene-usd-sha256 '{{Param.SceneUsdSha256}}' \
+            2>&1 | tee "${OUT}/logs/${LABEL}.log"
+
+        # Do not trust the exit code alone: after Kit starts, an uncaught
+        # exception can still end the process with status 0. Assert the
+        # artifacts instead.
+        SUMMARY="${OUT}/sdg/${LABEL}.json"
+        if [ ! -s "$SUMMARY" ]; then
+            echo "openjd_fail: ${LABEL} exited 0 but wrote no ${SUMMARY}; see logs/${LABEL}.log" >&2
+            exit 1
+        fi
+        REPORTED=$(sed -n 's/.*"frames"[[:space:]]*:[[:space:]]*\([0-9]\{1,\}\).*/\1/p' "$SUMMARY" | head -1)
+        if [ "${REPORTED:-0}" -ne "$FRAMES" ]; then
+            echo "openjd_fail: ${LABEL} reported ${REPORTED:-none} frames, expected ${FRAMES}" >&2
+            exit 1
+        fi
+        WRITTEN=$(find "${OUT}/sdg/${LABEL}" -maxdepth 1 -name "rgb_*.png" | wc -l | tr -d ' ')
+        if [ "$WRITTEN" -ne "$FRAMES" ]; then
+            echo "openjd_fail: ${LABEL} wrote ${WRITTEN} rgb files, expected ${FRAMES}" >&2
+            exit 1
+        fi
+        echo "shard ${LABEL} complete: ${WRITTEN} rgb files on disk"
+
+# ================================================================= 2 - Merge =
+- name: 2 - Merge
+  dependencies:
+  # Also the list of steps whose outputs job attachments downloads for this
+  # step. It covers direct dependencies only.
+  - dependsOn: 1 - Generate
+  # Same requirements as Generate, so Merge lands on a worker that already holds
+  # this job's session and conda environment instead of installing isaacsim
+  # again on another fleet. Merge itself is stdlib Python and needs no GPU.
+  hostRequirements:
+    attributes:
+    - {name: attr.worker.os.family, anyOf: [linux]}
+    - {name: attr.worker.cpu.arch, anyOf: [x86_64]}
+    amounts:
+    - {name: amount.worker.gpu, min: 1}
+    - {name: amount.worker.vcpu, min: 8}
+    - {name: amount.worker.memory, min: 32768}
+  script:
+    actions:
+      onRun:
+        command: bash
+        args: ["{{Task.File.Run}}"]
+        timeout: "{{Param.StepTimeoutSeconds}}"
+    embeddedFiles:
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        python "{{Param.ScriptDir}}/merge_sdg.py" \
+            --output-dir '{{Param.OutputDir}}' \
+            --expected-frames {{Param.SdgFrames}} \
+            --expected-shards {{Param.SdgShards}}

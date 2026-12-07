@@ -1,0 +1,41 @@
+# Defaults sized for a first run that finishes in minutes and costs little.
+#
+# AcceptNvidiaOmniverseLicense is deliberately absent, so it defaults to false
+# and the job fails until you read the NVIDIA Omniverse License Agreement and
+# pass -p AcceptNvidiaOmniverseLicense=true.
+#
+# A cold worker spends minutes installing isaacsim into the conda environment
+# and minutes more compiling RTX shaders before the first frame.
+#
+# Scaling up: frames scale linearly and shards divide wall clock down to the
+# fleet's maxWorkerCount, though a service-managed fleet scales out from zero at
+# scaleOutWorkersPerMinute (default 10/min).
+#
+#   10k frames:  SdgFrames=10000  SdgShards=20   (~500/shard, ~2-5 GB output)
+parameterValues:
+- name: CondaPackages
+  value: isaacsim=6.2
+- name: CondaChannels
+  value: deadline-cloud-v2
+- name: SdgFrames
+  value: 256
+- name: SdgShards
+  value: 4
+- name: SdgBaseSeed
+  value: 30001
+- name: SceneSource
+  value: primitives
+- name: SdgObjects
+  value: 6
+- name: Width
+  value: 640
+- name: Height
+  value: 480
+- name: RtSubframes
+  value: 8
+- name: AntiAliasing
+  value: DLAA
+- name: Annotators
+  value: rgb,bounding_box_2d_tight,semantic_segmentation
+- name: StepTimeoutSeconds
+  value: 3600
