@@ -35,6 +35,7 @@ Nested collections provide their own complete indexes where applicable.
 | [Houdini Husk USD render](houdini_husk_usd_render/) | USD dependency discovery and rendering with Husk/Karma | You need a concise USD render job with asset introspection |
 | [Houdini PDG render](houdini_pdg_render/) | Cooking a Houdini PDG TOP network across many workers with the Deadline Cloud Scheduler | Your Houdini work is a PDG network of wedges, simulations and renders |
 | [Infinigen scene generation](infinigen_scene_gen/) | Procedural indoor and outdoor scene generation on GPU workers | You need synthetic photorealistic datasets |
+| [Isaac Lab Newton RL sweep](isaaclab_newton_rl_sweep/) | Reinforcement learning hyperparameter sweep in the Isaac Lab 3.0 conda package, run in parallel across GPU workers, then ranked | You want a declared parameter space instead of a hand-rolled grid for GPU robot learning |
 | [Isaac Sim Replicator synthetic data](isaacsim_replicator_sdg/) | Domain-randomized perception data from Isaac Sim Replicator, sharded across workers with deterministic seeding and a verified merge | You need labelled synthetic images to train a perception model |
 | [Job attachments input guide](job_attachments_devguide/) | Input path metadata and attached script files | You are learning how job attachment inputs are materialized |
 | [Job attachments output guide](job_attachments_devguide_output/) | Collecting declared job output files | You are learning how job attachment outputs are returned |

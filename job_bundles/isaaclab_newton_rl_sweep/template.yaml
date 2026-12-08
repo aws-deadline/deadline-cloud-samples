@@ -1,0 +1,283 @@
+specificationVersion: 'jobtemplate-2023-09'
+name: "Isaac Lab Newton RL Sweep"
+description: |
+  Reinforcement learning hyperparameter sweep with Isaac Lab 3.0 on the Newton physics
+  backend, then a reduce step that ranks every run and publishes the winning policy.
+
+  Runs in the isaaclab conda package (Isaac Lab 3.0 with Isaac Sim 6.2) from the
+  deadline-cloud-v2 channel, installed by the queue's conda queue environment.
+
+parameterDefinitions:
+
+# ---------------------------------------------------------------- input / output
+
+- name: ScriptsDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: scripts
+  description: "Directory holding the environment report and the aggregator."
+  userInterface:
+    control: HIDDEN
+
+- name: OutputDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: OUT
+  default: output
+  description: >
+    Receives one directory per sweep run under runs/, plus results.csv, report.html, and
+    best_policy/ containing the winning checkpoints and the hyperparameters that produced
+    them.
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: Output Directory
+    groupLabel: Input / Output
+
+# ---------------------------------------------------------------- simulation
+
+- name: Task
+  type: STRING
+  default: "Isaac-Cartpole-Direct"
+  description: >
+    Gym id of the Isaac Lab task to train. Assets load from Isaac Sim's default asset root
+    over HTTPS when the task starts.
+  userInterface:
+    control: LINE_EDIT
+    label: Task
+    groupLabel: Simulation
+
+- name: NumEnvs
+  type: INT
+  default: 1024
+  minValue: 1
+  description: >
+    Parallel environments per run. Newton simulates these on the GPU, so this is the main
+    throughput lever. 1024 cartpoles fit comfortably on a 23 GiB A10G.
+  userInterface:
+    control: SPIN_BOX
+    label: Environments
+    groupLabel: Simulation
+
+- name: MaxIterations
+  type: INT
+  default: 150
+  minValue: 1
+  description: "PPO iterations per run. 150 is enough for cartpole to solve the task."
+  userInterface:
+    control: SPIN_BOX
+    label: Max Iterations
+    groupLabel: Simulation
+
+- name: SeedsPerConfig
+  type: INT
+  default: 1
+  minValue: 1
+  description: >
+    Seeds per hyperparameter combination. RL results are noisy, so raise this to tell a real
+    improvement from run-to-run variance. Total tasks are 6 times this value.
+  userInterface:
+    control: SPIN_BOX
+    label: Seeds Per Config
+    groupLabel: Simulation
+
+- name: RankMetric
+  type: STRING
+  default: "Train/mean_reward"
+  description: >
+    TensorBoard scalar tag used to rank runs. The aggregator lists the available tags if this
+    one is absent.
+  userInterface:
+    control: LINE_EDIT
+    label: Ranking Metric
+    groupLabel: Simulation
+
+# ---------------------------------------------------------------- software
+
+- name: AcceptNvidiaOmniverseLicense
+  type: STRING
+  default: 'false'
+  allowedValues: ['false', 'true']
+  description: Set to true to accept the NVIDIA Omniverse License Agreement.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: Accept NVIDIA Omniverse License
+    groupLabel: Software
+
+- name: CondaPackages
+  type: STRING
+  default: "isaaclab=3.0"
+  description: >
+    Conda packages for the conda queue environment. isaaclab 3.0 bundles Isaac Sim 6.2,
+    rsl_rl, Newton and TensorBoard, which is everything both steps use.
+  userInterface:
+    control: LINE_EDIT
+    label: Conda Packages
+    groupLabel: Software
+
+- name: CondaChannels
+  type: STRING
+  # Name deadline-cloud-v2 explicitly. On fleets created before the v2 alias existed,
+  # deadline-cloud can resolve to the legacy channel, which has no isaaclab package.
+  default: "deadline-cloud-v2"
+  description: Conda channels for CondaPackages. deadline-cloud-v2 is the Deadline Cloud managed channel.
+  userInterface:
+    control: LINE_EDIT
+    label: Conda Channels
+    groupLabel: Software
+
+# Redirect scratch space into the session directory. On service-managed fleet workers /tmp is
+# a 16 GiB tmpfs that counts against memory, which Isaac Sim and its caches can fill.
+jobEnvironments:
+- name: SessionScratch
+  script:
+    actions:
+      onEnter:
+        command: bash
+        args: ["{{Env.File.Enter}}"]
+    embeddedFiles:
+    - name: Enter
+      filename: enter.sh
+      type: TEXT
+      data: |
+        set -euo pipefail
+        SCRATCH="{{Session.WorkingDirectory}}/scratch"
+        mkdir -p "$SCRATCH/tmp" "$SCRATCH/pip-cache" "$SCRATCH/uv-cache" "$SCRATCH/warp-cache"
+        echo "openjd_env: TMPDIR=$SCRATCH/tmp"
+        echo "openjd_env: PIP_CACHE_DIR=$SCRATCH/pip-cache"
+        echo "openjd_env: UV_CACHE_DIR=$SCRATCH/uv-cache"
+        # Warp compiles CUDA kernels on first use, about 25 s for this task. The cache is
+        # per-session here; on a fleet with a persistent volume, point this at it instead.
+        echo "openjd_env: WARP_CACHE_PATH=$SCRATCH/warp-cache"
+        echo "openjd_env: PYTHONUNBUFFERED=1"
+
+steps:
+
+# =====================================================================
+# Fan out: one task per hyperparameter combination.
+#
+# The parameterSpace below declares the grid. The service expands it into tasks, schedules
+# them across available workers, and retries any one of them independently. A batch-array
+# equivalent needs a grid-expansion script, a manifest upload, and array-index arithmetic
+# inside the job to reach the same place.
+# =====================================================================
+- name: TrainSweep
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: LearningRate
+      type: FLOAT
+      range: [0.001, 0.0005, 0.0001]
+    - name: EntropyCoef
+      type: FLOAT
+      range: [0.001, 0.005]
+    - name: Seed
+      type: INT
+      range: "1-{{Param.SeedsPerConfig}}"
+    # Cross product. This is the default when combination is omitted, but stating it makes
+    # the task count obvious: 3 learning rates x 2 entropy coefficients x SeedsPerConfig.
+    combination: "LearningRate * EntropyCoef * Seed"
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf: ["linux"]
+    amounts:
+    # Newton runs its solver on the GPU. Without this requirement a worker with no
+    # accelerator accepts the task and Warp falls back to the CPU, which produces slow
+    # results rather than an error and makes run timings incomparable.
+    - name: amount.worker.gpu
+      min: 1
+    # Workers cap allocations near half their memory (overcommit is strict, with no swap),
+    # and Isaac Lab 3.0 with Isaac Sim 6.2 needs more than a 32 GiB worker leaves.
+    - name: amount.worker.memory
+      min: 65536
+  stepEnvironments:
+  - name: CheckGpu
+    description: "Reports versions and fails if Warp finds no CUDA device."
+    script:
+      actions:
+        onEnter:
+          command: python
+          args: ["{{Param.ScriptsDir}}/report_environment.py"]
+  script:
+    actions:
+      onRun:
+        command: bash
+        args: ["{{Task.File.Run}}"]
+    embeddedFiles:
+    - name: Run
+      filename: run.sh
+      type: TEXT
+      data: |
+        set -euo pipefail
+
+        if [ '{{Param.AcceptNvidiaOmniverseLicense}}' != 'true' ]; then
+          echo 'Set AcceptNvidiaOmniverseLicense to true to accept the NVIDIA Omniverse License Agreement.' >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+
+        SLUG="lr{{Task.Param.LearningRate}}_ent{{Task.Param.EntropyCoef}}_seed{{Task.Param.Seed}}"
+        RUN_DIR="{{Param.OutputDir}}/runs/$SLUG"
+        mkdir -p "$RUN_DIR"
+
+        # Record the hyperparameters as data rather than leaving the aggregator to parse them
+        # back out of the directory name, which would break the moment a value's text form
+        # changes. Written before training so a task that dies early is still identifiable.
+        cat > "$RUN_DIR/config.json" <<JSON
+        {
+          "learning_rate": {{Task.Param.LearningRate}},
+          "entropy_coef": {{Task.Param.EntropyCoef}},
+          "seed": {{Task.Param.Seed}},
+          "task": "{{Param.Task}}",
+          "num_envs": {{Param.NumEnvs}},
+          "max_iterations": {{Param.MaxIterations}}
+        }
+        JSON
+
+        # rsl_rl writes logs to ./logs/rsl_rl/<experiment_name>/<run_name> relative to the
+        # working directory, so changing directory is how each task is isolated.
+        cd "$RUN_DIR"
+
+        # Hydra overrides address the "agent" and "env" config groups Isaac Lab registers.
+        # Isaac Lab 3.0 replaced --headless with --viz, so omitting --viz runs headless.
+        isaaclab train \
+          --rl_library rsl_rl \
+          --task "{{Param.Task}}" \
+          --num_envs {{Param.NumEnvs}} \
+          --seed {{Task.Param.Seed}} \
+          --run_name run \
+          presets=newton_mjwarp \
+          agent.max_iterations={{Param.MaxIterations}} \
+          agent.algorithm.learning_rate={{Task.Param.LearningRate}} \
+          agent.algorithm.entropy_coef={{Task.Param.EntropyCoef}}
+
+        echo "run complete: $SLUG"
+
+# =====================================================================
+# Reduce: rank every run, publish the winner.
+#
+# dependsOn makes the service wait for all of TrainSweep, and it is also this step's job
+# attachments download list: only the outputs of steps listed here are downloaded, and only
+# direct dependencies. Any new step whose output this step reads must be listed too.
+# =====================================================================
+- name: Aggregate
+  dependencies:
+  - dependsOn: TrainSweep
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf: ["linux"]
+    amounts:
+    # The conda queue environment installs the same isaaclab package for this step.
+    - name: amount.worker.memory
+      min: 65536
+  script:
+    actions:
+      onRun:
+        command: python
+        args:
+        - "{{Param.ScriptsDir}}/aggregate_sweep.py"
+        - "--output-dir"
+        - "{{Param.OutputDir}}"
+        - "--metric"
+        - "{{Param.RankMetric}}"
