@@ -1,0 +1,2493 @@
+# See README.md.
+specificationVersion: jobtemplate-2023-09
+extensions:
+- FEATURE_BUNDLE_1
+- REDACTED_ENV_VARS
+name: Quest 3 capture to evaluated GR00T policy
+description: 'The whole robot learning pipeline in one job: annotate Meta Quest 3 hand-tracking takes (synthetic sample takes
+  by default), retarget them to the Fourier GR1T2 humanoid and verify them in Isaac Lab 3.0, generate more episodes with new
+  start poses and DART recovery perturbations, fine-tune NVIDIA Isaac GR00T N1.7, evaluate the policy closed loop in Isaac Sim 6.2,
+  and write an HTML report. Requires accepting the NVIDIA Omniverse and GR00T model licenses (AcceptNvidiaOmniverseLicense,
+  AcceptNvidiaGr00tModelLicense).'
+parameterDefinitions:
+- name: OutputDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: INOUT
+  description: 'Use a new, empty folder: everything already in it is uploaded with the job. Receives annotate/, augment/,
+    recovery/, train/, evaluate/ and report/. INOUT so each step downloads its direct dependencies'' outputs.'
+  minLength: 1
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: Output Directory (new, empty folder)
+- name: JobScriptDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: scripts
+  description: Shared scripts plus every stage's bundle scripts.
+  userInterface:
+    control: HIDDEN
+- name: annotate_SessionsDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  description: 'Recorded takes: <session>/session.jsonl (head pose and hand joints, format quest-capture v1). Optional sessions.txt
+    sets the order (task N = session N); optional scene.json and intrinsics.json are used when the file parameters below are
+    empty. Empty = the job writes NumClips synthetic takes of the trophy task to OutputDir/sample_sessions.'
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Annotate demonstrations: Sessions folder (optional)'
+    groupLabel: Annotate demonstrations
+  default: ''
+- name: annotate_NumClips
+  type: INT
+  default: 4
+  minValue: 1
+  maxValue: 500
+  description: Sessions 1..NumClips of the folder's order (or synthetic takes to write); the per-session step fans out to
+    this many tasks.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Sessions (parallel tasks)'
+    groupLabel: Annotate demonstrations
+- name: annotate_IntrinsicsFile
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: ''
+  description: Optional video intrinsics (JSON, see annotate_quest_common.py) for sessions with video. Empty = <session>/intrinsics.json,
+    else SessionsDir/intrinsics.json; with none, overlays use a virtual camera and object yaw is not estimated.
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: 'Annotate demonstrations: Video intrinsics (optional)'
+    groupLabel: Annotate demonstrations
+- name: annotate_SceneFile
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: ''
+  description: Optional task geometry for the pick-and-place rules (the video annotator's scene format), in the task frame the
+    session calibration defines. Empty = SessionsDir/scene.json; with neither, or for an uncalibrated session, the object-free
+    aperture rules run and no demo.npz is written.
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: 'Annotate demonstrations: Scene geometry (optional)'
+    groupLabel: Annotate demonstrations
+- name: annotate_Annotators
+  type: STRING
+  default: hands,camera_pose,phases,quality
+  description: 'Comma separated: hands and camera_pose (from the headset), phases (grasp/release rules), quality (score +
+    reject reasons). The import and dataset steps always run.'
+  userInterface:
+    control: LINE_EDIT
+    label: 'Annotate demonstrations: Annotators'
+    groupLabel: Annotate demonstrations
+- name: annotate_TaskInstruction
+  type: STRING
+  default: ''
+  description: Task text stored on every episode. Empty = the scene file's "task", else the first session header's.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Annotate demonstrations: Task instruction (optional)'
+    groupLabel: Annotate demonstrations
+- name: annotate_ActiveHand
+  type: STRING
+  default: auto
+  allowedValues:
+  - auto
+  - right
+  - left
+  description: The hand that grasps. auto = the scene file's "hand", else the session header's, else right.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Annotate demonstrations: Active hand'
+    groupLabel: Annotate demonstrations
+- name: annotate_OutputFps
+  type: INT
+  default: 30
+  minValue: 1
+  maxValue: 120
+  description: Frame rate of the dataset for sessions without video (poses are resampled to it). Video sessions use the video's
+    frames.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Frame rate without video (fps)'
+    groupLabel: Annotate demonstrations
+- name: annotate_MaxGapSeconds
+  type: FLOAT
+  default: 0.1
+  minValue: 0.0
+  maxValue: 2.0
+  description: Bridge hand and head tracking gaps up to this long (linear / slerp); longer gaps stay invalid.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Max bridged gap (s)'
+    groupLabel: Annotate demonstrations
+- name: annotate_DepthCorrection
+  type: STRING
+  default: 'off'
+  allowedValues:
+  - 'off'
+  - anchors
+  description: off = keep the headset's metric joints. anchors = the video annotator's rescale along camera rays at grasp and
+    release (for monocular estimates; the ray scale is always reported as a calibration check).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Annotate demonstrations: Depth correction'
+    groupLabel: Annotate demonstrations
+- name: annotate_GraspClosureMm
+  type: FLOAT
+  default: 6.0
+  minValue: 1.0
+  maxValue: 50.0
+  description: Minimum thumb-index closure (mm) that counts as a grasp.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Grasp closure (mm)'
+    groupLabel: Annotate demonstrations
+- name: annotate_ReleaseOpeningMm
+  type: FLOAT
+  default: 6.0
+  minValue: 1.0
+  maxValue: 50.0
+  description: Minimum thumb-index opening (mm) that counts as a release.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Release opening (mm)'
+    groupLabel: Annotate demonstrations
+- name: annotate_MaxOutOfViewFraction
+  type: FLOAT
+  default: 0.3
+  minValue: 0.0
+  maxValue: 1.0
+  description: Reject a session when the active hand is untracked for more than this fraction of the active window.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Max untracked fraction'
+    groupLabel: Annotate demonstrations
+- name: annotate_MinTrackingConfidence
+  type: FLOAT
+  default: 0.5
+  minValue: 0.0
+  maxValue: 1.0
+  description: Reject a session when the recorder's mean hand confidence over the active window is below this.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Min tracking confidence'
+    groupLabel: Annotate demonstrations
+- name: annotate_MinCameraCoverage
+  type: FLOAT
+  default: 0.7
+  minValue: 0.0
+  maxValue: 1.0
+  description: Reject a session whose head pose covers less than this fraction of the active window.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Min head-pose coverage'
+    groupLabel: Annotate demonstrations
+- name: annotate_MinQualityScore
+  type: FLOAT
+  default: 0.4
+  minValue: 0.0
+  maxValue: 1.0
+  description: Reject a session whose score (confidence x tracked fraction x head-pose coverage) is below this.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Min quality score'
+    groupLabel: Annotate demonstrations
+- name: annotate_DatasetRepoId
+  type: STRING
+  default: local/quest_demos
+  description: LeRobot repo_id recorded in meta/info.json.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Annotate demonstrations: Dataset repo_id'
+    groupLabel: Annotate demonstrations
+- name: annotate_StepTimeoutSeconds
+  type: INT
+  default: 900
+  minValue: 60
+  maxValue: 86400
+  description: Per-command budget for the harness (run_step.sh --timeout). The import and rules take seconds per session;
+    the first task on a fresh worker also builds the Python env (a few minutes).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Annotate demonstrations: Step timeout (s)'
+    groupLabel: Annotate demonstrations
+- name: augment_SceneDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  description: 'Simulation scene: trophy.usda (meters, Z-up, UsdPhysics colliders), rest_pose.json (the seated pose) and hulls.npz
+    (collision hulls). Default: the bundle''s trophy_scene/.'
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Generate data (augment): Scene (object USD)'
+    groupLabel: Generate data (augment)
+  default: trophy_scene
+- name: augment_PlacementFile
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: ''
+  description: Optional placement.json (object base in the robot frame); empty = the robot kit's retarget/placement.json (from
+    scripts/trophy_task).
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: 'Generate data (augment): Placement override'
+    groupLabel: Generate data (augment)
+- name: augment_NumClips
+  type: INT
+  default: 4
+  minValue: 1
+  maxValue: 500
+  description: Clips 1..NumClips of demos/clips.txt; every per-clip step fans out to this many tasks.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Clips (parallel tasks per step)'
+    groupLabel: Generate data (augment)
+- name: augment_SeatPosTolMm
+  type: FLOAT
+  default: 2.0
+  minValue: 0.1
+  maxValue: 50.0
+  description: Success criterion, position. Seated = within this distance of ANY symmetric seat pose (rest_pose.json).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Seat tolerance (mm)'
+    groupLabel: Generate data (augment)
+- name: augment_SeatRotTolDeg
+  type: FLOAT
+  default: 3.0
+  minValue: 0.1
+  maxValue: 45.0
+  description: Success criterion, rotation (deg) to the nearest symmetric seat. Episodes must also stay seated to the end.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Seat tolerance (deg)'
+    groupLabel: Generate data (augment)
+- name: augment_SettleSeconds
+  type: FLOAT
+  default: 1.5
+  minValue: 0.0
+  maxValue: 30.0
+  description: Hold the last joint target this long after the trajectory, then score the seat.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Settle hold (s)'
+    groupLabel: Generate data (augment)
+- name: augment_Mimic
+  type: STRING
+  default: hard
+  allowedValues:
+  - hard
+  - usd
+  description: 'Finger mimic joints. hard: rigid coupling (PhysX naturalFrequency = dampingRatio = 0), as the Fourier hand''s
+    linkage is. usd: the GR1T2 USD''s compliant values, under which the pads bend back and the grasp slips.'
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (augment): Finger mimic joints'
+    groupLabel: Generate data (augment)
+- name: augment_BaseFriction
+  type: STRING
+  default: 0.3,0.3,min
+  allowedValues:
+  - 0.3,0.3,min
+  - 0.2,0.2,min
+  - 0.4,0.4,min
+  - usd
+  description: Object base physics material, static,dynamic,combine. 0.3,0.3,min (PLA on PLA; every cube-base contact uses
+    it) widened the Isaac capture window from +-3 mm to 12 mm in an Isaac drop test. usd keeps the asset's 0.6/0.5 average.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (augment): Base friction'
+    groupLabel: Generate data (augment)
+- name: augment_RenderAA
+  type: STRING
+  default: DLAA
+  allowedValues:
+  - DLAA
+  - DLSS
+  - FXAA
+  - TAA
+  - 'Off'
+  description: RTX anti-aliasing. Isaac Sim 6.2 cameras render with Real-Time 2.0, which denoises only through DLAA or DLSS,
+    so FXAA, TAA and Off are rendered as DLAA. DLSS left a ghost of the previous episode's cube in batched sessions.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (augment): Render anti-aliasing'
+    groupLabel: Generate data (augment)
+- name: augment_RenderSize
+  type: INT
+  default: 640
+  minValue: 64
+  maxValue: 2048
+  description: Ego camera render size (square), box-downsampled to VideoSize for the dataset (the eval renders the same way).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Render size (px)'
+    groupLabel: Generate data (augment)
+- name: augment_VideoSize
+  type: INT
+  default: 256
+  minValue: 64
+  maxValue: 1024
+  description: Dataset image size (observation.images.ego_view), square.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Dataset image size (px)'
+    groupLabel: Generate data (augment)
+- name: augment_GraspFingers
+  type: STRING
+  default: '4'
+  allowedValues:
+  - '4'
+  - '5'
+  description: Grasp library. 4 = thumb vs index + middle + ring pads (what the human demos do); 5 = pinky too.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (augment): Grasp fingers'
+    groupLabel: Generate data (augment)
+- name: augment_SqueezeScale
+  type: FLOAT
+  default: 0.25
+  minValue: 0.0
+  maxValue: 1.0
+  description: Scale of the grasp squeeze past first contact (1.0 = 0.12 rad, which saturates Isaac's finger drives).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Grasp squeeze scale'
+    groupLabel: Generate data (augment)
+- name: augment_ReleaseVariants
+  type: STRING
+  default: slow,blend,twostage
+  allowedValues:
+  - slow,blend,twostage
+  - slow
+  - blend
+  - twostage
+  description: Release profiles planned and replayed per clip. Every variant that seats and stays becomes its own episode
+    and an augmentation source.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (augment): Release variants'
+    groupLabel: Generate data (augment)
+- name: augment_AugSamplesPerClip
+  type: INT
+  default: 2
+  minValue: 0
+  maxValue: 500
+  description: New object start poses sampled per seated source clip, each re-planned and verified in Isaac; only seated-and-stays
+    episodes join the dataset. 0 = sources only.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Augmented samples per clip'
+    groupLabel: Generate data (augment)
+- name: augment_AugJitterMm
+  type: FLOAT
+  default: 15.0
+  minValue: 0.0
+  maxValue: 40.0
+  description: Half-width of the uniform position jitter around the source start for "near" samples (mm).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Start jitter (mm)'
+    groupLabel: Generate data (augment)
+- name: augment_AugSheetFraction
+  type: FLOAT
+  default: 0.5
+  minValue: 0.0
+  maxValue: 1.0
+  description: Fraction of samples drawn anywhere on the 82-100 mm annulus around the base instead of near the source.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Sheet-wide fraction'
+    groupLabel: Generate data (augment)
+- name: augment_Instruction
+  type: STRING
+  default: pick up the cube and seat it corner-down in the trophy base
+  description: Language instruction stored as every episode's task. Read from a data file, never interpolated.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (augment): Instruction'
+    groupLabel: Generate data (augment)
+- name: augment_DatasetRepoId
+  type: STRING
+  default: local/gr1t2_trophy_seat
+  description: LeRobot repo_id recorded in the dataset (the files go to OutputDir/dataset).
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (augment): Dataset repo_id'
+    groupLabel: Generate data (augment)
+- name: augment_StepTimeoutSeconds
+  type: INT
+  default: 10800
+  minValue: 300
+  maxValue: 86400
+  description: Per-command budget for the harness (run_step.sh --timeout). At least AugTimeoutSeconds + 600, plus about 5
+    s per expected dataset episode for the assembly. A fresh worker also builds the runtime venv inside the first command's
+    budget.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Step timeout (s)'
+    groupLabel: Generate data (augment)
+- name: augment_ReplayTimeoutSeconds
+  type: INT
+  default: 1200
+  minValue: 120
+  maxValue: 7200
+  description: Guard limit per validation Kit run (boot + replay, normally 2-4 min); the guard kills Kit at it.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Replay timeout (s)'
+    groupLabel: Generate data (augment)
+- name: augment_AugTimeoutSeconds
+  type: INT
+  default: 9000
+  minValue: 300
+  maxValue: 43200
+  description: Guard limit of one clip's augmentation Kit session (~4-5 min per sample with 3 release profiles). Episodes
+    finished before the limit are kept.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (augment): Augment session timeout (s)'
+    groupLabel: Generate data (augment)
+- name: recovery_SceneDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  description: 'Simulation scene: trophy.usda (meters, Z-up, UsdPhysics colliders), rest_pose.json (the seated pose) and hulls.npz
+    (collision hulls). Default: the bundle''s trophy_scene/.'
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Generate data (recovery): Scene (object USD)'
+    groupLabel: Generate data (recovery)
+  default: trophy_scene
+- name: recovery_DartShards
+  type: INT
+  default: 2
+  minValue: 1
+  maxValue: 64
+  description: GPU tasks per kind. Sources are split round-robin.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Shards per kind (parallel tasks)'
+    groupLabel: Generate data (recovery)
+- name: recovery_DartReachPerSource
+  type: INT
+  default: 1
+  minValue: 0
+  maxValue: 50
+  description: Reach-phase (approach, descend) perturbed variants per source plan. 0 skips the kind.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Reach variants per source'
+    groupLabel: Generate data (recovery)
+- name: recovery_DartCarryPerSource
+  type: INT
+  default: 1
+  minValue: 0
+  maxValue: 50
+  description: Carry-phase (transport, insert; object in hand) perturbed variants per source plan. 0 skips the kind.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Carry variants per source'
+    groupLabel: Generate data (recovery)
+- name: recovery_DartAugPerClip
+  type: INT
+  default: 1
+  minValue: 0
+  maxValue: 100
+  description: Augmented plans per clip used as sources (spread by start-pose angle), on top of every source variant.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Augmented sources per clip'
+    groupLabel: Generate data (recovery)
+- name: recovery_ReachSigmas
+  type: STRING
+  default: 0.04,0.07,0.10
+  description: Per-joint sigma choices (rad) for reach perturbations (comma-separated). Read from a data file.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (recovery): Reach sigmas (rad)'
+    groupLabel: Generate data (recovery)
+- name: recovery_CarrySigmas
+  type: STRING
+  default: 0.03,0.05
+  description: Per-joint sigma choices (rad) for carry perturbations; smaller, close to the base.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (recovery): Carry sigmas (rad)'
+    groupLabel: Generate data (recovery)
+- name: recovery_ReachSeed
+  type: INT
+  default: 7
+  minValue: 0
+  maxValue: 2147483647
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Reach seed'
+    groupLabel: Generate data (recovery)
+- name: recovery_CarrySeed
+  type: INT
+  default: 11
+  minValue: 0
+  maxValue: 2147483647
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Carry seed'
+    groupLabel: Generate data (recovery)
+- name: recovery_MaxPregraspShoveMm
+  type: FLOAT
+  default: 3.0
+  minValue: 0.0
+  maxValue: 50.0
+  description: Drop an episode whose perturbed hand moved the object more than this before the grasp closed.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Max pre-grasp shove (mm)'
+    groupLabel: Generate data (recovery)
+- name: recovery_SeatPosTolMm
+  type: FLOAT
+  default: 2.0
+  minValue: 0.1
+  maxValue: 50.0
+  description: Success criterion, position, to ANY symmetric seat pose (rest_pose.json).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Seat tolerance (mm)'
+    groupLabel: Generate data (recovery)
+- name: recovery_SeatRotTolDeg
+  type: FLOAT
+  default: 3.0
+  minValue: 0.1
+  maxValue: 45.0
+  description: Success criterion, rotation (deg). Episodes must also stay seated to the end.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Seat tolerance (deg)'
+    groupLabel: Generate data (recovery)
+- name: recovery_SettleSeconds
+  type: FLOAT
+  default: 1.5
+  minValue: 0.0
+  maxValue: 30.0
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Settle hold (s)'
+    groupLabel: Generate data (recovery)
+- name: recovery_Mimic
+  type: STRING
+  default: hard
+  allowedValues:
+  - hard
+  - usd
+  description: Finger mimic joints. hard = rigid coupling, as the Fourier hand's linkage is.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (recovery): Finger mimic joints'
+    groupLabel: Generate data (recovery)
+- name: recovery_BaseFriction
+  type: STRING
+  default: 0.3,0.3,min
+  allowedValues:
+  - 0.3,0.3,min
+  - 0.2,0.2,min
+  - 0.4,0.4,min
+  - usd
+  description: Object base physics material, static,dynamic,combine (0.3,0.3,min = PLA on PLA, min combine).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (recovery): Base friction'
+    groupLabel: Generate data (recovery)
+- name: recovery_RenderAA
+  type: STRING
+  default: DLAA
+  allowedValues:
+  - DLAA
+  - DLSS
+  - FXAA
+  - TAA
+  - 'Off'
+  description: RTX anti-aliasing (FXAA, TAA and Off render as DLAA on Isaac Sim 6.2).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Generate data (recovery): Render anti-aliasing'
+    groupLabel: Generate data (recovery)
+- name: recovery_RenderSize
+  type: INT
+  default: 640
+  minValue: 64
+  maxValue: 2048
+  description: Ego camera render size, box-downsampled to VideoSize.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Render size (px)'
+    groupLabel: Generate data (recovery)
+- name: recovery_VideoSize
+  type: INT
+  default: 256
+  minValue: 64
+  maxValue: 1024
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Dataset image size (px)'
+    groupLabel: Generate data (recovery)
+- name: recovery_Instruction
+  type: STRING
+  default: pick up the cube and seat it corner-down in the trophy base
+  description: Language instruction stored as every episode's task. Read from a data file, never interpolated.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (recovery): Instruction'
+    groupLabel: Generate data (recovery)
+- name: recovery_DatasetRepoId
+  type: STRING
+  default: local/gr1t2_trophy_dart
+  description: LeRobot repo_id of the merged dataset (the per-kind ones get _reach / _carry).
+  userInterface:
+    control: LINE_EDIT
+    label: 'Generate data (recovery): Dataset repo_id'
+    groupLabel: Generate data (recovery)
+- name: recovery_StepTimeoutSeconds
+  type: INT
+  default: 10800
+  minValue: 300
+  maxValue: 86400
+  description: Per-command budget for the harness (run_step.sh --timeout). At least DartTimeoutSeconds + 600 for the replays,
+    and about 5 s per kept episode for a kind's dataset build.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): Step timeout (s)'
+    groupLabel: Generate data (recovery)
+- name: recovery_DartTimeoutSeconds
+  type: INT
+  default: 9000
+  minValue: 300
+  maxValue: 43200
+  description: Guard limit of one shard's Kit session; episodes finished before it are kept.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Generate data (recovery): DART session timeout (s)'
+    groupLabel: Generate data (recovery)
+- name: train_TrimStillKeep
+  type: INT
+  default: 1
+  minValue: -1
+  maxValue: 100
+  description: 'Adaptive trim: keep this many of each episode''s leading still frames (action within 0.002 rad of frame 0),
+    so the policy sees when to start moving. -1 = off (TrimStartFrames applies instead).'
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Adaptive still trim (keep frames)'
+    groupLabel: Train (GR00T N1.7)
+- name: train_TrimStartFrames
+  type: INT
+  default: 0
+  minValue: 0
+  maxValue: 400
+  description: Fixed trim of the first N frames of every episode; used only when TrimStillKeep is -1.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Fixed start trim (frames)'
+    groupLabel: Train (GR00T N1.7)
+- name: train_MaxSteps
+  type: INT
+  default: 1500
+  minValue: 10
+  maxValue: 200000
+  description: Optimizer steps. The quick-run default is a short fine-tune; a full run uses 30,000. Lowered automatically
+    when a memory probe shows the run cannot fit the step timeout.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Steps'
+    groupLabel: Train (GR00T N1.7)
+- name: train_BatchSize
+  type: INT
+  default: 12
+  minValue: 1
+  maxValue: 256
+  description: Per-step batch. Global batch = BatchSize x GradAccum (recipe 12).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Batch per step'
+    groupLabel: Train (GR00T N1.7)
+- name: train_GradAccum
+  type: INT
+  default: 1
+  minValue: 1
+  maxValue: 64
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Gradient accumulation'
+    groupLabel: Train (GR00T N1.7)
+- name: train_LearningRate
+  type: FLOAT
+  default: 0.0001
+  minValue: 1.0e-07
+  maxValue: 0.01
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Learning rate'
+    groupLabel: Train (GR00T N1.7)
+    decimals: 7
+    singleStepDelta: 1.0e-05
+- name: train_Optimizer
+  type: STRING
+  default: paged_adamw_8bit
+  allowedValues:
+  - paged_adamw_8bit
+  - adamw_8bit
+  - adamw_torch
+  description: paged_adamw_8bit fits a 24 GB GPU; adamw_torch needs ~33 GB (an L40S, GpuMemoryMiB 45000).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Train (GR00T N1.7): Optimizer'
+    groupLabel: Train (GR00T N1.7)
+- name: train_ActionRep
+  type: STRING
+  default: absolute
+  allowedValues:
+  - absolute
+  - relative
+  description: 'absolute: arm and hand actions are absolute joint targets (recipe). relative: state + delta (Isaac-GR00T''s
+    default). The exported processor records it, so evaluation decodes the same way.'
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Train (GR00T N1.7): Action representation'
+    groupLabel: Train (GR00T N1.7)
+- name: train_StateDropout
+  type: FLOAT
+  default: 0.5
+  minValue: 0.0
+  maxValue: 1.0
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): State dropout probability'
+    groupLabel: Train (GR00T N1.7)
+- name: train_ImageAugment
+  type: STRING
+  default: 'false'
+  allowedValues:
+  - 'true'
+  - 'false'
+  description: true = Isaac-GR00T's random crop / augmentation on training images; false = the eval transform (recipe).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Train (GR00T N1.7): Training image augmentation'
+    groupLabel: Train (GR00T N1.7)
+- name: train_TuneVLLN
+  type: STRING
+  default: 'true'
+  allowedValues:
+  - 'true'
+  - 'false'
+  description: Train the action head's VL layer norm + VL self-attention (Isaac-GR00T default true).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Train (GR00T N1.7): Tune VL self-attention'
+    groupLabel: Train (GR00T N1.7)
+- name: train_TuneBackbone
+  type: STRING
+  default: none
+  allowedValues:
+  - none
+  - visual
+  - visual+top4
+  - auto
+  - auto-visual
+  description: 'Backbone layers fine-tuned besides the action head. auto: 30-step memory probes on this GPU of visual+top4,
+    then visual, at per-step batch 6 / 4 / 3 (gradient accumulation keeps the global batch); the first that leaves 1.5 GiB
+    free is used, else none. auto-visual: visual only, at batch BatchSize / 6 / 4 / 3. Vision tuning does not fit a 22 GiB
+    L4 at batch 12: raise GpuMemoryMiB to 45000 to land on an L40S.'
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Train (GR00T N1.7): Tune VLM backbone'
+    groupLabel: Train (GR00T N1.7)
+- name: train_ExportEvery
+  type: INT
+  default: 5000
+  minValue: 0
+  maxValue: 200000
+  description: Also export checkpoint/ every N steps (0 = only at the end).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Export every (steps)'
+    groupLabel: Train (GR00T N1.7)
+- name: train_GpuMemoryMiB
+  type: INT
+  default: 0
+  minValue: 0
+  maxValue: 200000
+  description: 'Minimum GPU memory (MiB) for Fine-tune; 0 = any GPU. The task refuses to start on a smaller GPU (e.g. 45000
+    for vision tuning or adamw_torch, which need an L40S; A10G and L4 have about 22,888). Not a host requirement: amount.worker.gpu.memory
+    makes the step NOT_COMPATIBLE on fleets that don''t declare GPU memory.'
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): GPU memory (MiB)'
+    groupLabel: Train (GR00T N1.7)
+- name: train_StepTimeoutSeconds
+  type: INT
+  default: 43200
+  minValue: 600
+  maxValue: 172800
+  description: Wall-clock budget per step, shared by the step's commands (run_step.sh --timeout). About 0.6 s per step on
+    an L4; the first session on a fresh worker also builds the venvs (about 15 min) and downloads the model.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Train (GR00T N1.7): Step timeout (s)'
+    groupLabel: Train (GR00T N1.7)
+- name: evaluate_SceneDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: trophy_scene
+  description: scene.json, trophy.usda, rest_pose.json and hulls.npz (the bundle's trophy scene).
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Evaluate in simulation: Trophy scene'
+    groupLabel: Evaluate in simulation
+- name: evaluate_StartPosesFile
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: trophy_scene/heldout_start_poses.json
+  description: 'The scenario set: held-out cube start poses (poses[] with x_mm, y_mm, yaw_deg, planner_feasible; the planner-feasible
+    ones are used, in order across scenario shards). Empty = the 6 sheet spots with position and yaw noise.'
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: 'Evaluate in simulation: Scenario set (start poses)'
+    groupLabel: Evaluate in simulation
+- name: evaluate_NumScenarioShards
+  type: INT
+  default: 2
+  minValue: 1
+  maxValue: 64
+  description: Scenario shards; each covers EpisodesPerShard consecutive scenarios.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Scenario shards'
+    groupLabel: Evaluate in simulation
+- name: evaluate_NumSeeds
+  type: INT
+  default: 1
+  minValue: 1
+  maxValue: 16
+  description: Policy seeds 1..N (flow-matching noise); every scenario shard runs once per seed.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Policy seeds'
+    groupLabel: Evaluate in simulation
+- name: evaluate_EpisodesPerShard
+  type: INT
+  default: 3
+  minValue: 1
+  maxValue: 500
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Episodes per shard'
+    groupLabel: Evaluate in simulation
+- name: evaluate_PosNoiseMM
+  type: FLOAT
+  default: 3.0
+  minValue: 0.0
+  maxValue: 50.0
+  description: 6-spot scenarios only (StartPosesFile empty). Cube position noise, uniform on a disc.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Position noise (mm)'
+    groupLabel: Evaluate in simulation
+- name: evaluate_YawNoiseDeg
+  type: FLOAT
+  default: 2.5
+  minValue: 0.0
+  maxValue: 45.0
+  description: 6-spot scenarios only. Cube yaw noise, uniform +- this around the demos' mean yaw.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Yaw noise (deg)'
+    groupLabel: Evaluate in simulation
+- name: evaluate_BaseSeed
+  type: INT
+  default: 0
+  minValue: 0
+  maxValue: 1000000
+  description: 6-spot scenarios only. Seeds the start-noise draws.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Scenario noise seed'
+    groupLabel: Evaluate in simulation
+- name: evaluate_MaxEpisodeSteps
+  type: INT
+  default: 460
+  minValue: 16
+  maxValue: 4000
+  description: Policy control steps per episode at 20 Hz (demos are 333-389 steps).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Max steps per episode'
+    groupLabel: Evaluate in simulation
+- name: evaluate_ActionSteps
+  type: INT
+  default: 1
+  minValue: 1
+  maxValue: 8
+  description: Control steps between policy queries. 1 = re-query every step (with ensembling, the default).
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Steps per policy query'
+    groupLabel: Evaluate in simulation
+- name: evaluate_EnsembleDecay
+  type: FLOAT
+  default: 0.01
+  minValue: -1.0
+  maxValue: 10.0
+  description: 'Temporal ensembling m (ACT): each target is the exp(-m i)-weighted mean of every stored chunk''s prediction.
+    Negative = off (execute chunk[1:1+ActionSteps]; use with ActionSteps 7 or 8).'
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Ensembling m'
+    groupLabel: Evaluate in simulation
+- name: evaluate_Instruction
+  type: STRING
+  default: pick up the cube and seat it corner-down in the trophy base
+  description: Language instruction; must match the dataset's task text.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Evaluate in simulation: Instruction'
+    groupLabel: Evaluate in simulation
+- name: evaluate_RenderAA
+  type: STRING
+  default: DLAA
+  allowedValues:
+  - DLAA
+  - DLSS
+  - FXAA
+  - TAA
+  - 'Off'
+  description: RTX anti-aliasing; must match the training data's replays (meta/simulation.json).
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Evaluate in simulation: Render anti-aliasing'
+    groupLabel: Evaluate in simulation
+- name: evaluate_SimSettingsFile
+  type: PATH
+  objectType: FILE
+  dataFlow: IN
+  default: ''
+  description: The training dataset's meta/simulation.json. Empty = look in the checkpoint (simulation.json, meta/simulation.json,
+    */meta/simulation.json); none found = a warning.
+  userInterface:
+    control: CHOOSE_INPUT_FILE
+    label: 'Evaluate in simulation: Training sim settings'
+    groupLabel: Evaluate in simulation
+- name: evaluate_SimParity
+  type: STRING
+  default: refuse
+  allowedValues:
+  - refuse
+  - warn
+  - 'off'
+  description: 'On a render or physics mismatch with SimSettingsFile (anti-aliasing, cube-base friction, finger mimic, contact
+    friction, engine): refuse = fail the task before Kit starts; warn = evaluate and record it.'
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Evaluate in simulation: Sim-settings parity'
+    groupLabel: Evaluate in simulation
+- name: evaluate_VideoEpisodes
+  type: INT
+  default: 2
+  minValue: 0
+  maxValue: 500
+  description: The first N episodes of each shard also go into one shard MP4. Every seated episode gets its own MP4.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Shard video episodes'
+    groupLabel: Evaluate in simulation
+- name: evaluate_Mode
+  type: STRING
+  default: policy
+  allowedValues:
+  - policy
+  - teacher_forced
+  - overfit
+  - observation_swap
+  description: 'Diagnostics. policy = the evaluation. teacher_forced = no policy: each DiagnosticDir clip''s own targets through
+    the eval''s action path (does the sim reproduce the data?). overfit = the policy from the training clips'' exact cube
+    starts. observation_swap = the policy fed DiagnosticDir/obs.npz''s recorded frames (chunk execution).'
+  userInterface:
+    control: DROPDOWN_LIST
+    label: 'Evaluate in simulation: Mode'
+    groupLabel: Evaluate in simulation
+- name: evaluate_DiagnosticDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: ''
+  description: 'For the diagnostic modes: teacher clips (<clip>/gr1t2.npz or <clip>/variants/<profile>/gr1t2.npz) and, for
+    observation_swap, obs.npz (img (N,256,256,3) uint8, state (N,29)).'
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Evaluate in simulation: Diagnostic clips'
+    groupLabel: Evaluate in simulation
+- name: evaluate_ExtraEvalArgs
+  type: STRING
+  default: ''
+  description: Extra evaluate_gr00t_eval.py arguments, appended last so they override. Split on whitespace, never run through
+    a shell.
+  userInterface:
+    control: LINE_EDIT
+    label: 'Evaluate in simulation: Extra eval arguments'
+    groupLabel: Evaluate in simulation
+- name: evaluate_StepTimeoutSeconds
+  type: INT
+  default: 5400
+  minValue: 600
+  maxValue: 172800
+  description: 'Per task: about 15 min to build both venvs and download the model on a fresh worker, about 2 min for Kit,
+    then about 40-200 s per episode at 460 steps on an L4.'
+  userInterface:
+    control: SPIN_BOX
+    label: 'Evaluate in simulation: Step timeout (s)'
+    groupLabel: Evaluate in simulation
+- name: report_EvalResultsDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: ''
+  description: The evaluate job's eval_results/ (episodes CSV, videos, frames). Empty = eval_results/ next to EvalSummary;
+    absent = a summary-only report.
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: 'Report: Eval results'
+    groupLabel: Report
+- name: report_Title
+  type: STRING
+  default: 'GR00T N1.7 evaluation: Quest 3 capture to policy'
+  userInterface:
+    control: LINE_EDIT
+    label: 'Report: Report title'
+    groupLabel: Report
+- name: report_StepTimeoutSeconds
+  type: INT
+  default: 900
+  minValue: 60
+  maxValue: 86400
+  description: Copies videos and renders HTML; minutes even for hundreds of episodes.
+  userInterface:
+    control: SPIN_BOX
+    label: 'Report: Step timeout (s)'
+    groupLabel: Report
+- name: Gr00tModelId
+  type: STRING
+  default: nvidia/GR00T-N1.7-3B
+  minLength: 1
+  description: Hugging Face repo id of the base GR00T N1.7 checkpoint that Fine-tune starts from and Evaluate loads.
+  userInterface:
+    control: LINE_EDIT
+    label: Base model (Hugging Face repo)
+    groupLabel: GR00T model
+- name: Gr00tModelRevision
+  type: STRING
+  default: 2fc962b973bccdd5d8ce4f67cc63b264d6886495
+  description: Commit of the base model to download (empty = main). Recorded in checkpoint.json.
+  userInterface:
+    control: LINE_EDIT
+    label: Base model revision
+    groupLabel: GR00T model
+- name: Gr00tBackboneConfigId
+  type: STRING
+  default: Qwen/Qwen3-VL-2B-Instruct
+  minLength: 1
+  description: Where the VLM backbone's config and tokenizer files come from (no weights are downloaded from it). GR00T N1.7's
+    backbone is nvidia/Cosmos-Reason2-2B, a gated repo post-trained from Qwen3-VL-2B-Instruct; every backbone weight comes
+    from the GR00T checkpoint, so the ungated Qwen config stands in for it. Set nvidia/Cosmos-Reason2-2B (and HuggingFaceTokenSecret)
+    to use its own files.
+  userInterface:
+    control: LINE_EDIT
+    label: Backbone config (Hugging Face repo)
+    groupLabel: GR00T model
+- name: Gr00tBackboneConfigRevision
+  type: STRING
+  default: 89644892e4d85e24eaac8bacfd4f463576704203
+  description: Commit of the backbone config repo (empty = main).
+  userInterface:
+    control: LINE_EDIT
+    label: Backbone config revision
+    groupLabel: GR00T model
+- name: IsaacGr00tCommit
+  type: STRING
+  default: 1b4a64203168bba412e88ccf7a0c5b14176d2988
+  minLength: 40
+  maxLength: 40
+  description: Commit of github.com/NVIDIA/Isaac-GR00T (Apache-2.0) that the training and evaluation code runs.
+  userInterface:
+    control: LINE_EDIT
+    label: Isaac-GR00T code commit
+    groupLabel: GR00T model
+- name: HuggingFaceTokenSecret
+  type: STRING
+  default: ''
+  description: Optional. Name or ARN of an AWS Secrets Manager secret holding a Hugging Face token, as plain text or as JSON
+    with an HF_TOKEN or token key. The worker reads it with the queue role and passes it to the downloads only (redacted in
+    logs). The default models are not gated; set it for gated models or higher Hub rate limits.
+  userInterface:
+    control: LINE_EDIT
+    label: Hugging Face token secret (optional)
+    groupLabel: GR00T model
+- name: AcceptNvidiaOmniverseLicense
+  type: STRING
+  default: 'false'
+  allowedValues:
+  - 'false'
+  - 'true'
+  description: Set to true to confirm that you have read and accept NVIDIA's license terms for Isaac Sim and Omniverse Kit
+    (https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html). Steps that start
+    Isaac Sim fail while this is false. The job never accepts the terms on your behalf.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: Accept the NVIDIA Isaac Sim and Omniverse Kit license
+    groupLabel: Licenses
+- name: AcceptNvidiaGr00tModelLicense
+  type: STRING
+  default: 'false'
+  allowedValues:
+  - 'false'
+  - 'true'
+  description: Set to true to confirm that you have read and accept the license of the GR00T model you train (for nvidia/GR00T-N1.7-3B,
+    the license on https://huggingface.co/nvidia/GR00T-N1.7-3B; the model's backbone is nvidia/Cosmos-Reason2-2B). Fine-tune
+    and Evaluate fail, and nothing downloads the model, while this is false. The job never accepts the terms on your behalf.
+  userInterface:
+    control: DROPDOWN_LIST
+    label: Accept the NVIDIA GR00T model license
+    groupLabel: Licenses
+- name: CondaPackages
+  type: STRING
+  default: isaaclab=3.0
+  description: The conda packages every step runs in. isaaclab 3.0 bundles Isaac Lab 3.0 and Isaac Sim 6.2 for Linux GPU workers
+    and comes from the deadline-cloud-v2 channel that Deadline Cloud provides to service-managed fleets (see CondaChannels).
+  userInterface:
+    control: LINE_EDIT
+    label: Conda Packages
+    groupLabel: Software Environment
+- name: CondaChannels
+  type: STRING
+  default: deadline-cloud-v2
+  description: Conda channels for CondaPackages. deadline-cloud-v2 is the Deadline Cloud managed channel.
+  userInterface:
+    control: LINE_EDIT
+    label: Conda Channels
+    groupLabel: Software Environment
+steps:
+- name: 'robot: Prepare Robot Kit'
+  description: 'One task (CPU): download the GR1T2 robot files from their public sources (pinned by SHA-256 in scripts/robot_assets.lock.json),
+    derive the arm-IK URDF, and lay out OutputDir/robot_kit with the task''s scripts, grasps and object meshes.'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 8192
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+        timeout: 3600
+    embeddedFiles:
+    - name: KitDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/robot_kit'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        KIT="$(cat '{{Task.File.KitDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        # No workload requirements: robot_assets.py installs its own hash-pinned usd-core.
+        PAI_REQUIREMENTS_FILE=/dev/null bash "$SCRIPT_DIR/pai_python.sh" "$SCRIPT_DIR/robot_assets.py" --out "$KIT" --scripts "$SCRIPT_DIR"
+- name: 'annotate: Make Sample Sessions'
+  description: 'One task (CPU): with Sessions folder empty, write NumClips synthetic Quest 3 takes of the trophy task and
+    their scene.json to OutputDir/sample_sessions (scripts/make_sample_sessions.py --task trophy). Otherwise does nothing.'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 4096
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+        timeout: 900
+    embeddedFiles:
+    - name: Sessions
+      type: TEXT
+      data: '{{Param.annotate_SessionsDir}}'
+    - name: SampleDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/sample_sessions'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        SESSIONS="$(cat '{{Task.File.Sessions}}')"
+        OUT="$(cat '{{Task.File.SampleDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        if [ -n "$SESSIONS" ]; then
+          echo "Sessions folder set ($SESSIONS): no sample takes needed"
+          exit 0
+        fi
+        PAI_REQUIREMENTS_FILE=/dev/null bash "$SCRIPT_DIR/pai_python.sh" "$SCRIPT_DIR/make_sample_sessions.py" \
+          --task trophy --count {{Param.annotate_NumClips}} --out "$OUT"
+        cat "$OUT/sessions.txt"
+- name: 'annotate: Structure Demonstrations'
+  description: 'One session (CPU): import head pose and hand joints onto the frame clock in the task frame, then grasp/release
+    phases, per-episode quality and reject reasons, overlay frames and the trophy demo.npz. Writes annotations/{hands,camera,quest,clips}/<session>/.'
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: ClipIndex
+      type: INT
+      range: 1-{{Param.annotate_NumClips}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 4096
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: SampleDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/sample_sessions'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Sessions
+      type: TEXT
+      data: '{{Param.annotate_SessionsDir}}'
+    - name: Intrinsics
+      type: TEXT
+      data: '{{Param.annotate_IntrinsicsFile}}'
+    - name: Scene
+      type: TEXT
+      data: '{{Param.annotate_SceneFile}}'
+    - name: Annotators
+      type: TEXT
+      data: '{{Param.annotate_Annotators}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        SESSIONS="$(cat '{{Task.File.Sessions}}')"
+        [ -n "$SESSIONS" ] || SESSIONS="$(cat '{{Task.File.SampleDir}}')"
+        HAND="{{Param.annotate_ActiveHand}}"
+        [ "$HAND" = auto ] && HAND=""
+        bash "$SCRIPT_DIR/run_step.sh" --workload annotate_quest \
+          --phase import_{{Task.Param.ClipIndex}} --output-dir "$OUT" \
+          --timeout {{Param.annotate_StepTimeoutSeconds}} --input "files=$SESSIONS" \
+          -- @python "$SCRIPT_DIR/annotate_quest_import.py" --clips-dir "$SESSIONS" --index {{Task.Param.ClipIndex}} \
+               --output-dir "$OUT" --fps {{Param.annotate_OutputFps}} --max-gap-s {{Param.annotate_MaxGapSeconds}}
+        bash "$SCRIPT_DIR/run_step.sh" --workload annotate_quest \
+          --phase phases_{{Task.Param.ClipIndex}} --output-dir "$OUT" \
+          --timeout {{Param.annotate_StepTimeoutSeconds}} --input "files=$SESSIONS" \
+          -- @python "$SCRIPT_DIR/annotate_quest_phases.py" --clips-dir "$SESSIONS" --index {{Task.Param.ClipIndex}} \
+               --intrinsics "$(cat '{{Task.File.Intrinsics}}')" --scene "$(cat '{{Task.File.Scene}}')" \
+               --annotators "$(cat '{{Task.File.Annotators}}')" --output-dir "$OUT" --hand "$HAND" \
+               --depth-correction {{Param.annotate_DepthCorrection}} \
+               --grasp-closure-mm {{Param.annotate_GraspClosureMm}} --release-opening-mm {{Param.annotate_ReleaseOpeningMm}} \
+               --max-out-of-view {{Param.annotate_MaxOutOfViewFraction}} \
+               --min-tracking-confidence {{Param.annotate_MinTrackingConfidence}} \
+               --min-camera-coverage {{Param.annotate_MinCameraCoverage}} --min-quality {{Param.annotate_MinQualityScore}}
+  dependencies:
+  - dependsOn: 'annotate: Make Sample Sessions'
+- name: 'annotate: Check Data Quality'
+  description: 'All sessions (CPU): the per-episode QC verdicts as an HTML report (qc_report/), and the annotated LeRobot
+    v3 dataset (dataset/) with rejected sessions marked, the raw video when recorded and the trophy demos/ sidecar.'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 4096
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: SampleDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/sample_sessions'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Sessions
+      type: TEXT
+      data: '{{Param.annotate_SessionsDir}}'
+    - name: Scene
+      type: TEXT
+      data: '{{Param.annotate_SceneFile}}'
+    - name: TaskText
+      type: TEXT
+      data: '{{Param.annotate_TaskInstruction}}'
+    - name: RepoId
+      type: TEXT
+      data: '{{Param.annotate_DatasetRepoId}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        SESSIONS="$(cat '{{Task.File.Sessions}}')"
+        [ -n "$SESSIONS" ] || SESSIONS="$(cat '{{Task.File.SampleDir}}')"
+        bash "$SCRIPT_DIR/run_step.sh" --workload annotate_quest \
+          --phase dataset --output-dir "$OUT" --timeout {{Param.annotate_StepTimeoutSeconds}} --input "files=$SESSIONS" \
+          --output "dataset=$OUT/dataset" --output "files=$OUT/qc_report" \
+          -- @python "$SCRIPT_DIR/annotate_quest_dataset.py" --clips-dir "$SESSIONS" --num-clips {{Param.annotate_NumClips}} \
+               --output-dir "$OUT" --scene "$(cat '{{Task.File.Scene}}')" --task-file '{{Task.File.TaskText}}' \
+               --repo-id "$(cat '{{Task.File.RepoId}}')"
+  dependencies:
+  - dependsOn: 'annotate: Make Sample Sessions'
+  - dependsOn: 'annotate: Structure Demonstrations'
+- name: 'augment: Retarget to Robot'
+  description: One clip's GR1T2 plan (retarget/<clip>/gr1t2.npz + variants/<profile>/), or skipped.json (CPU).
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: ClipIndex
+      type: INT
+      range: 1-{{Param.augment_NumClips}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 8192
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate/dataset'
+    - name: TaskDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/robot_kit'
+    - name: Placement
+      type: TEXT
+      data: '{{Param.augment_PlacementFile}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/augment'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        TASK="$(cat '{{Task.File.TaskDir}}')"
+        PLACEMENT="$(cat '{{Task.File.Placement}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        [ -z "$PLACEMENT" ] || export RETARGET_PLACEMENT="$PLACEMENT"
+        CLIP="$(bash "$SCRIPT_DIR/pai_python.sh" "$SCRIPT_DIR/augment_mimicgen_tool.py" clip \
+          "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.augment_NumClips}})"
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        echo "=== Retarget: clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: $CLIP ==="
+        test -d "$DATASET/demos/$CLIP" || { echo "ERROR: the input dataset has no demos/$CLIP" >&2; exit 1; }
+        # GraspFingers / ReleaseVariants are allowedValues parameters: safe to interpolate.
+        bash "$SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase "retarget_$CLIP" --output-dir "$OUT" \
+          --timeout {{Param.augment_StepTimeoutSeconds}} \
+          --input "dataset=$DATASET" --input "files=$TASK" \
+          -- python "$TASK/scripts/retarget_clips.py" "$DATASET/demos/$CLIP" \
+               --out "$OUT/retarget" --summary "" --strict --fingers {{Param.augment_GraspFingers}} \
+               --squeeze-scale {{Param.augment_SqueezeScale}} --release-variants {{Param.augment_ReleaseVariants}}
+        test -f "$OUT/retarget/$CLIP/gr1t2.npz" -o -f "$OUT/retarget/$CLIP/skipped.json" \
+          || { echo "ERROR: retarget wrote neither gr1t2.npz nor skipped.json for $CLIP" >&2; exit 1; }
+        cat "$OUT/retarget/$CLIP/retarget_report.json" 2>/dev/null | head -c 2000 || cat "$OUT/retarget/$CLIP/skipped.json"
+  dependencies:
+  - dependsOn: 'robot: Prepare Robot Kit'
+  - dependsOn: 'annotate: Check Data Quality'
+- name: 'augment: Validate in Simulation'
+  description: 'One clip in Isaac Lab (GPU): one guarded Kit replay per release variant, then the first seated-and-stays variant
+    is copied to replay/<clip>/. Reads Retarget to Robot''s retarget/<clip>/.'
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: ClipIndex
+      type: INT
+      range: 1-{{Param.augment_NumClips}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 65536
+    - name: amount.worker.vcpu
+      min: 8
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate/dataset'
+    - name: Scene
+      type: TEXT
+      data: '{{Param.augment_SceneDir}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/augment'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "{{Param.AcceptNvidiaOmniverseLicense}}" != true ]; then
+          echo "ERROR: this step starts Isaac Sim (Omniverse Kit), which requires accepting NVIDIA's license terms." >&2
+          echo "Read https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html" >&2
+          echo "and, if you accept them, resubmit with -p AcceptNvidiaOmniverseLicense=true." >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        SCENE="$(cat '{{Task.File.Scene}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        export PAI_SEAT_POS_TOL_MM={{Param.augment_SeatPosTolMm}} PAI_SEAT_ROT_TOL_DEG={{Param.augment_SeatRotTolDeg}}
+        TOOL=(bash "$SCRIPT_DIR/pai_python.sh" "$SCRIPT_DIR/augment_mimicgen_tool.py")
+        CLIP="$("${TOOL[@]}" clip "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.augment_NumClips}})"
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        echo "=== Validate: clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: $CLIP ==="
+        if [ -f "$OUT/retarget/$CLIP/skipped.json" ]; then
+          "${TOOL[@]}" mark-skipped --output-dir "$OUT/replay" --clip "$CLIP" \
+            --reason-file "$OUT/retarget/$CLIP/skipped.json"
+          exit 0
+        fi
+        test -f "$OUT/retarget/$CLIP/gr1t2.npz" || { echo "ERROR: no retarget/$CLIP/gr1t2.npz from step 1" >&2; exit 1; }
+        replay() {  # replay <plan dir> <output root> <phase>: writes <root>/<basename of plan dir>/
+          bash "$SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase "${3}_$CLIP" --output-dir "$OUT" \
+            --timeout {{Param.augment_StepTimeoutSeconds}} --input "files=$SCENE" \
+            -- bash "$SCRIPT_DIR/augment_mimicgen_kit.sh" --limit {{Param.augment_ReplayTimeoutSeconds}} \
+                 --log "$OUT/logs/kit_${3}_$CLIP.log" \
+            -- python "$SCRIPT_DIR/augment_mimicgen_replay.py" --mimic {{Param.augment_Mimic}} --aa {{Param.augment_RenderAA}} \
+                 --base-friction {{Param.augment_BaseFriction}} --clip-dir "$1" --demo-dir "$DATASET/demos/$CLIP" \
+                 --trophy-dir "$SCENE" --output-dir "$2" --settle-s {{Param.augment_SettleSeconds}} --video true \
+                 --video-size {{Param.augment_RenderSize}} --small-size {{Param.augment_VideoSize}}
+          test -f "$2/$(basename "$1")/verify.json" || { echo "ERROR: $3 wrote no verify.json" >&2; exit 1; }
+        }
+        if [ -d "$OUT/retarget/$CLIP/variants" ]; then
+          # One guarded Kit run per release profile (names come from the ReleaseVariants allowedValues).
+          for V in $(echo {{Param.augment_ReleaseVariants}} | tr ',' ' '); do
+            [ -f "$OUT/retarget/$CLIP/variants/$V/gr1t2.npz" ] || continue
+            replay "$OUT/retarget/$CLIP/variants/$V" "$OUT/replay_variants/$CLIP" "replay_$V"
+          done
+          "${TOOL[@]}" select-variant --variants-dir "$OUT/replay_variants/$CLIP" \
+            --order {{Param.augment_ReleaseVariants}} --dest "$OUT/replay/$CLIP"
+        else
+          replay "$OUT/retarget/$CLIP" "$OUT/replay" replay
+        fi
+        head -c 1500 "$OUT/replay/$CLIP/verify.json"; echo
+
+        # Write the verified replay as a trajectory the Deadline Cloud for Isaac Sim app replays (Load job output).
+        python "$SCRIPT_DIR/export_trajectory.py" --replay-dir "$OUT/replay/$CLIP" \
+          --retarget "$OUT/retarget/$CLIP/gr1t2.npz" --out "$OUT/trajectories/$CLIP.trajectory.npz"
+  dependencies:
+  - dependsOn: 'augment: Retarget to Robot'
+  - dependsOn: 'annotate: Check Data Quality'
+- name: 'augment: Generate Synthetic Data'
+  description: 'One seated source clip x AugSamplesPerClip new object start poses (GPU): object-centric transform of the human
+    approach with the contact phases re-planned (CPU, same container), then every planned episode replayed and verified in
+    ONE guarded Isaac Lab session. Reads Validate in Simulation''s replay/<clip>/verify.json.'
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: ClipIndex
+      type: INT
+      range: 1-{{Param.augment_NumClips}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 65536
+    - name: amount.worker.vcpu
+      min: 8
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate/dataset'
+    - name: TaskDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/robot_kit'
+    - name: Placement
+      type: TEXT
+      data: '{{Param.augment_PlacementFile}}'
+    - name: Scene
+      type: TEXT
+      data: '{{Param.augment_SceneDir}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/augment'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "{{Param.AcceptNvidiaOmniverseLicense}}" != true ]; then
+          echo "ERROR: this step starts Isaac Sim (Omniverse Kit), which requires accepting NVIDIA's license terms." >&2
+          echo "Read https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html" >&2
+          echo "and, if you accept them, resubmit with -p AcceptNvidiaOmniverseLicense=true." >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        TASK="$(cat '{{Task.File.TaskDir}}')"
+        PLACEMENT="$(cat '{{Task.File.Placement}}')"
+        SCENE="$(cat '{{Task.File.Scene}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        [ -z "$PLACEMENT" ] || export RETARGET_PLACEMENT="$PLACEMENT"
+        export PAI_SEAT_POS_TOL_MM={{Param.augment_SeatPosTolMm}} PAI_SEAT_ROT_TOL_DEG={{Param.augment_SeatRotTolDeg}}
+        TOOL=(bash "$SCRIPT_DIR/pai_python.sh" "$SCRIPT_DIR/augment_mimicgen_tool.py")
+        CLIP="$("${TOOL[@]}" clip "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.augment_NumClips}})"
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        AUG="$OUT/aug/$CLIP"
+        mkdir -p "$AUG"
+        echo "=== Augment: clip {{Task.Param.ClipIndex}} of {{Param.augment_NumClips}}: $CLIP ==="
+        if [ {{Param.augment_AugSamplesPerClip}} -eq 0 ]; then
+          echo '{"skipped": "AugSamplesPerClip=0"}' > "$AUG/summary.json"; exit 0
+        fi
+        # Seated release variants of the source (names from a fixed set; empty = not a source).
+        VARS="$("${TOOL[@]}" variants "$OUT/replay/$CLIP" | tail -1)"
+        case "$VARS" in ""|*[!a-z,]*) echo '{"skipped": "source not seated"}' > "$AUG/summary.json"
+                                       echo "not a seated source: no augmentation"; exit 0 ;; esac
+        bash "$SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase "augplan_$CLIP" --output-dir "$OUT" \
+          --timeout {{Param.augment_StepTimeoutSeconds}} --input "dataset=$DATASET" --input "files=$TASK" \
+          -- python "$TASK/scripts/retarget_augment.py" --demo-dir "$DATASET/demos/$CLIP" --variants "$VARS" \
+               --k {{Param.augment_AugSamplesPerClip}} --seed $(( 1000 + {{Task.Param.ClipIndex}} )) \
+               --jitter-mm {{Param.augment_AugJitterMm}} --sheet-fraction {{Param.augment_AugSheetFraction}} \
+               --fingers {{Param.augment_GraspFingers}} --squeeze-scale {{Param.augment_SqueezeScale}} --out "$AUG"
+        bash "$SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase "augreplay_$CLIP" --output-dir "$OUT" \
+          --timeout {{Param.augment_StepTimeoutSeconds}} --input "files=$SCENE" \
+          -- bash "$SCRIPT_DIR/augment_mimicgen_kit.sh" --limit {{Param.augment_AugTimeoutSeconds}} --partial-ok \
+               --resume-into "$AUG/replay" --log "$OUT/logs/kit_augreplay_$CLIP.log" \
+          -- python "$SCRIPT_DIR/augment_mimicgen_batch_replay.py" --batch-file "$AUG/batch.txt" \
+               --trophy-dir "$SCENE" --output-dir "$AUG/replay" --mimic {{Param.augment_Mimic}} --video true \
+               --render-size {{Param.augment_RenderSize}} --video-size {{Param.augment_VideoSize}} \
+               --settle-s {{Param.augment_SettleSeconds}} --aa {{Param.augment_RenderAA}} --base-friction {{Param.augment_BaseFriction}}
+        "${TOOL[@]}" summary "$AUG" "$CLIP"
+  dependencies:
+  - dependsOn: 'robot: Prepare Robot Kit'
+  - dependsOn: 'augment: Validate in Simulation'
+  - dependsOn: 'annotate: Check Data Quality'
+- name: 'augment: Assemble Training Dataset'
+  description: 'One task (CPU): the LeRobot v3 dataset of every verified episode (seated source variants + seated augmented
+    starts) at OutputDir/dataset, with meta/simulation.json and plans/ (each episode''s plan + verify.json).'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 4
+    - name: amount.worker.memory
+      min: 16384
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate/dataset'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/augment'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Instruction
+      type: TEXT
+      data: '{{Param.augment_Instruction}}'
+    - name: RepoId
+      type: TEXT
+      data: '{{Param.augment_DatasetRepoId}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        REPO_ID="$(cat '{{Task.File.RepoId}}')"
+        echo "=== Assemble dataset: {{Param.augment_NumClips}} clips ==="
+        bash "$SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase dataset --output-dir "$OUT" \
+          --timeout {{Param.augment_StepTimeoutSeconds}} --input "dataset=$DATASET" --output "dataset=$OUT/dataset" \
+          -- python "$SCRIPT_DIR/augment_mimicgen_build_dataset.py" --output-dir "$OUT" \
+               --dataset-dir "$OUT/dataset" --summary "$OUT/augment_summary.json" \
+               --clips-file "$DATASET/demos/clips.txt" --expected {{Param.augment_NumClips}} \
+               --repo-id "$REPO_ID" --task-file '{{Task.File.Instruction}}' --small-size {{Param.augment_VideoSize}} \
+               --setting num_clips={{Param.augment_NumClips}} --setting aug_samples_per_clip={{Param.augment_AugSamplesPerClip}} \
+               --setting aug_jitter_mm={{Param.augment_AugJitterMm}} --setting aug_sheet_fraction={{Param.augment_AugSheetFraction}} \
+               --setting release_variants={{Param.augment_ReleaseVariants}} --setting grasp_fingers={{Param.augment_GraspFingers}} \
+               --setting squeeze_scale={{Param.augment_SqueezeScale}} --setting mimic={{Param.augment_Mimic}} \
+               --setting base_friction={{Param.augment_BaseFriction}} --setting render_aa={{Param.augment_RenderAA}} \
+               --setting render_size={{Param.augment_RenderSize}} --setting video_size={{Param.augment_VideoSize}} \
+               --setting settle_s={{Param.augment_SettleSeconds}} --setting seat_pos_tol_mm={{Param.augment_SeatPosTolMm}} \
+               --setting seat_rot_tol_deg={{Param.augment_SeatRotTolDeg}}
+        head -c 1500 "$OUT/augment_summary.json"; echo
+  dependencies:
+  - dependsOn: 'augment: Retarget to Robot'
+  - dependsOn: 'augment: Validate in Simulation'
+  - dependsOn: 'augment: Generate Synthetic Data'
+  - dependsOn: 'annotate: Check Data Quality'
+- name: 'recovery: Generate Recovery Data'
+  description: 'One kind x shard (GPU): stage the input''s verified plans, perturb this shard''s share, then replay and verify
+    every perturbed plan in ONE guarded Isaac Lab session.'
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: Kind
+      type: STRING
+      range:
+      - reach
+      - carry
+    - name: Shard
+      type: INT
+      range: 1-{{Param.recovery_DartShards}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 65536
+    - name: amount.worker.vcpu
+      min: 8
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/augment/dataset'
+    - name: TaskDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/robot_kit'
+    - name: Scene
+      type: TEXT
+      data: '{{Param.recovery_SceneDir}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/recovery'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: ReachSigmas
+      type: TEXT
+      data: '{{Param.recovery_ReachSigmas}}'
+    - name: CarrySigmas
+      type: TEXT
+      data: '{{Param.recovery_CarrySigmas}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "{{Param.AcceptNvidiaOmniverseLicense}}" != true ]; then
+          echo "ERROR: this step starts Isaac Sim (Omniverse Kit), which requires accepting NVIDIA's license terms." >&2
+          echo "Read https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html" >&2
+          echo "and, if you accept them, resubmit with -p AcceptNvidiaOmniverseLicense=true." >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        TASK="$(cat '{{Task.File.TaskDir}}')"
+        SCENE="$(cat '{{Task.File.Scene}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        export PAI_SEAT_POS_TOL_MM={{Param.recovery_SeatPosTolMm}} PAI_SEAT_ROT_TOL_DEG={{Param.recovery_SeatRotTolDeg}}
+        KIND={{Task.Param.Kind}}
+        I={{Task.Param.Shard}}
+        SH=$(printf %02d "$I")
+        if [ "$KIND" = reach ]; then K={{Param.recovery_DartReachPerSource}}; PH=approach,descend; SEED={{Param.recovery_ReachSeed}}
+          SIG="$(cat '{{Task.File.ReachSigmas}}')"
+        else K={{Param.recovery_DartCarryPerSource}}; PH=transport,insert; SEED={{Param.recovery_CarrySeed}}
+          SIG="$(cat '{{Task.File.CarrySigmas}}')"; fi
+        case "$SIG" in ''|*[!0-9.,]*) echo "ERROR: sigmas must be comma-separated numbers, got '$SIG'" >&2; exit 2 ;; esac
+        D="$OUT/dart_$KIND"
+        mkdir -p "$D"
+        echo "=== DART $KIND: shard $I of {{Param.recovery_DartShards}} ==="
+        if [ "$K" -eq 0 ]; then echo "DART $KIND off (0 per source)"; exit 0; fi
+        STAGE="$(mktemp -d)"   # staged source plans stay out of the synced output
+        bash "$SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase "dart_${KIND}_${SH}_plan" --output-dir "$OUT" \
+          --timeout {{Param.recovery_StepTimeoutSeconds}} --input "dataset=$DATASET" --input "files=$TASK" \
+          -- python "$SCRIPT_DIR/recovery_dart_sources.py" --dataset "$DATASET" --stage-dir "$STAGE" \
+               --aug-per-clip {{Param.recovery_DartAugPerClip}}
+        bash "$SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase "dart_${KIND}_${SH}_perturb" --output-dir "$OUT" \
+          --timeout {{Param.recovery_StepTimeoutSeconds}} \
+          -- python "$SCRIPT_DIR/recovery_dart_perturb.py" --sources "$STAGE/sources.txt" \
+               --shard "$I" --num-shards {{Param.recovery_DartShards}} --per-source "$K" --sigmas "$SIG" --seed "$SEED" \
+               --phases "$PH" --urdf "$TASK/retarget/assets/gr1t2/GR1T2_fourier_hand_6dof.urdf" --out "$D"
+        bash "$SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase "dart_${KIND}_${SH}" --output-dir "$OUT" \
+          --timeout {{Param.recovery_StepTimeoutSeconds}} --input "files=$SCENE" \
+          -- bash "$SCRIPT_DIR/recovery_dart_kit.sh" --limit {{Param.recovery_DartTimeoutSeconds}} --partial-ok \
+               --resume-into "$D/replay_$SH" --log "$OUT/logs/kit_dart_${KIND}_$SH.log" \
+          -- python "$SCRIPT_DIR/recovery_dart_batch_replay.py" --batch-file "$D/batch_$SH.txt" \
+               --trophy-dir "$SCENE" --output-dir "$D/replay_$SH" --mimic {{Param.recovery_Mimic}} --video true \
+               --render-size {{Param.recovery_RenderSize}} --video-size {{Param.recovery_VideoSize}} \
+               --settle-s {{Param.recovery_SettleSeconds}} --aa {{Param.recovery_RenderAA}} --base-friction {{Param.recovery_BaseFriction}}
+        rm -rf "$STAGE"
+  dependencies:
+  - dependsOn: 'robot: Prepare Robot Kit'
+  - dependsOn: 'augment: Assemble Training Dataset'
+- name: 'recovery: Assemble Recovery Dataset'
+  description: 'One task per kind (CPU): LeRobot v3 dataset of that kind''s kept episodes at datasets/<kind>, built on its
+    own so a timeout in one kind does not lose the other.'
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: Kind
+      type: STRING
+      range:
+      - reach
+      - carry
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 4
+    - name: amount.worker.memory
+      min: 16384
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/recovery'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Instruction
+      type: TEXT
+      data: '{{Param.recovery_Instruction}}'
+    - name: RepoId
+      type: TEXT
+      data: '{{Param.recovery_DatasetRepoId}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        REPO_ID="$(cat '{{Task.File.RepoId}}')"
+        KIND={{Task.Param.Kind}}
+        echo "=== Assemble DART $KIND dataset ==="
+        mkdir -p "$OUT/datasets"
+        if ! ls "$OUT/dart_$KIND"/replay_*/*/verify.json >/dev/null 2>&1; then
+          echo "no DART $KIND replays (kind off, or nothing replayed)"
+          echo "{\"kind\": \"$KIND\", \"episodes\": 0}" > "$OUT/datasets/${KIND}_summary.json"
+          exit 0
+        fi
+        bash "$SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase "dataset_$KIND" --output-dir "$OUT" \
+          --timeout {{Param.recovery_StepTimeoutSeconds}} \
+          -- python "$SCRIPT_DIR/recovery_dart_build_dataset.py" --dart-dir "$OUT/dart_$KIND" \
+               --dataset-dir "$OUT/datasets/$KIND" --summary "$OUT/datasets/${KIND}_summary.json" \
+               --repo-id "${REPO_ID}_$KIND" --task-file '{{Task.File.Instruction}}' --small-size {{Param.recovery_VideoSize}} \
+               --max-pregrasp-cube-mm {{Param.recovery_MaxPregraspShoveMm}} \
+               --setting kind=$KIND --setting dart_shards={{Param.recovery_DartShards}} \
+               --setting dart_reach_per_source={{Param.recovery_DartReachPerSource}} \
+               --setting dart_carry_per_source={{Param.recovery_DartCarryPerSource}} \
+               --setting dart_aug_per_clip={{Param.recovery_DartAugPerClip}} --setting reach_seed={{Param.recovery_ReachSeed}} \
+               --setting carry_seed={{Param.recovery_CarrySeed}} --setting mimic={{Param.recovery_Mimic}} \
+               --setting base_friction={{Param.recovery_BaseFriction}} --setting render_aa={{Param.recovery_RenderAA}} \
+               --setting render_size={{Param.recovery_RenderSize}} --setting video_size={{Param.recovery_VideoSize}} \
+               --setting settle_s={{Param.recovery_SettleSeconds}} --setting seat_pos_tol_mm={{Param.recovery_SeatPosTolMm}} \
+               --setting seat_rot_tol_deg={{Param.recovery_SeatRotTolDeg}} \
+               --setting max_pregrasp_shove_mm={{Param.recovery_MaxPregraspShoveMm}}
+        head -c 1500 "$OUT/datasets/${KIND}_summary.json"; echo
+  dependencies:
+  - dependsOn: 'recovery: Generate Recovery Data'
+- name: 'recovery: Merge Recovery Dataset'
+  description: 'One task (CPU): datasets/reach + datasets/carry -> dataset/ (frames and videos copied, not re-encoded).'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 8192
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/recovery'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: RepoId
+      type: TEXT
+      data: '{{Param.recovery_DatasetRepoId}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        REPO_ID="$(cat '{{Task.File.RepoId}}')"
+        bash "$SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase merge --output-dir "$OUT" \
+          --timeout {{Param.recovery_StepTimeoutSeconds}} --output "dataset=$OUT/dataset" \
+          -- python "$SCRIPT_DIR/recovery_dart_merge.py" --kind-dir "reach=$OUT/datasets/reach" \
+               --kind-dir "carry=$OUT/datasets/carry" --out "$OUT/dataset" --repo-id "$REPO_ID" \
+               --summary "$OUT/recovery_summary.json"
+  dependencies:
+  - dependsOn: 'recovery: Assemble Recovery Dataset'
+- name: 'train: Curate Data'
+  description: Validate, convert and merge the input datasets (CPU). Also builds the GR00T venv on a fresh fleet volume.
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    - name: attr.worker.cpu.arch
+      anyOf:
+      - x86_64
+    amounts:
+    - name: amount.worker.vcpu
+      min: 4
+    - name: amount.worker.memory
+      min: 16384
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: Gr00tCommit
+      type: TEXT
+      data: '{{Param.IsaacGr00tCommit}}'
+    - name: Datasets
+      type: TEXT
+      data: |-
+        {{Param.OutputDir}}/augment/dataset
+        {{Param.OutputDir}}/recovery/dataset
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/train'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        # Isaac-GR00T source at IsaacGr00tCommit, downloaded once per worker.
+        CODE_ENV="$(mktemp "${TMPDIR:-/tmp}/gr00t_code.XXXXXX")"
+        bash "$SCRIPT_DIR/run_step.sh" --workload train_gr00t --phase curate_fetch_code --output-dir "$OUT" --timeout 1800 \
+          -- @python "$SCRIPT_DIR/gr00t_fetch.py" code --commit-file '{{Task.File.Gr00tCommit}}' --out-file "$CODE_ENV"
+        CODE="$(sed -n 's/^CODE=//p' "$CODE_ENV")"
+        # Each line is a dataset, or a folder of datasets (its subfolders holding meta/info.json, sorted).
+        LIST="$(mktemp "${TMPDIR:-/tmp}/train_gr00t_datasets.XXXXXX")"
+        while IFS= read -r p || [ -n "$p" ]; do
+          [ -n "$p" ] || continue
+          if [ -f "$p/meta/info.json" ]; then echo "$p"; continue; fi
+          found=0
+          for d in "$p"/*/; do
+            d="${d%/}"
+            if [ -f "$d/meta/info.json" ]; then echo "$d"; found=1; fi
+          done
+          [ "$found" = 1 ] || echo "$p"   # preflight reports it
+        done < '{{Task.File.Datasets}}' > "$LIST"
+        echo "[train_gr00t] datasets:"; sed 's/^/  /' "$LIST"
+        bash "$SCRIPT_DIR/run_step.sh" --workload train_gr00t --phase curate --output-dir "$OUT" \
+          --timeout {{Param.train_StepTimeoutSeconds}} \
+          --input "dataset=@$LIST" --input "files=$CODE" \
+          --output "files=$OUT/prepared/datasets.txt" \
+          -- bash "$SCRIPT_DIR/train_gr00t_run.sh" --code-dir "$CODE" \
+          -- python "$SCRIPT_DIR/train_gr00t_curate.py" --datasets-file "$LIST" --out-dir "$OUT/prepared" \
+               --trim-still-keep {{Param.train_TrimStillKeep}} --trim-start {{Param.train_TrimStartFrames}}
+  dependencies:
+  - dependsOn: 'augment: Assemble Training Dataset'
+  - dependsOn: 'recovery: Merge Recovery Dataset'
+- name: 'train: Fine-tune Foundation Model'
+  description: One-GPU fine-tune; exports checkpoint/ (checkpoint.json) and train_summary.json.
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 65536
+    - name: amount.worker.vcpu
+      min: 8
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: Gr00tCommit
+      type: TEXT
+      data: '{{Param.IsaacGr00tCommit}}'
+    - name: BackboneRevision
+      type: TEXT
+      data: '{{Param.Gr00tBackboneConfigRevision}}'
+    - name: BackboneId
+      type: TEXT
+      data: '{{Param.Gr00tBackboneConfigId}}'
+    - name: ModelRevision
+      type: TEXT
+      data: '{{Param.Gr00tModelRevision}}'
+    - name: ModelId
+      type: TEXT
+      data: '{{Param.Gr00tModelId}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/train'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "{{Param.AcceptNvidiaGr00tModelLicense}}" != true ]; then
+          echo "ERROR: this step downloads and runs the NVIDIA GR00T model, which requires accepting its license." >&2
+          echo "Read the model card and license at https://huggingface.co/nvidia/GR00T-N1.7-3B (its backbone is" >&2
+          echo "nvidia/Cosmos-Reason2-2B) and, if you accept them, resubmit with -p AcceptNvidiaGr00tModelLicense=true." >&2
+          exit 1
+        fi
+        export PAI_ACCEPT_NVIDIA_GR00T_LICENSE=true
+        START=$(date +%s); BUDGET={{Param.train_StepTimeoutSeconds}}
+        left() { local l=$(( BUDGET - ($(date +%s) - START) )); [ "$l" -gt 60 ] || l=60; echo "$l"; }
+        gpu_state() { nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null | sed "s/^/[gpu] $1: /" || true; }
+        gpu_state start; trap 'gpu_state end' EXIT
+        GPU_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc 0-9 || true)
+        if [ {{Param.train_GpuMemoryMiB}} -gt 0 ] && [ -n "$GPU_MIB" ] && [ "$GPU_MIB" -lt {{Param.train_GpuMemoryMiB}} ]; then
+          echo "ERROR: this worker's GPU has $GPU_MIB MiB; GpuMemoryMiB asks for {{Param.train_GpuMemoryMiB}}" >&2; exit 1
+        fi
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+        test -f "$OUT/prepared/datasets.txt" || { echo "ERROR: no prepared/datasets.txt from Curate Data" >&2; exit 1; }
+        DSETS=""
+        while IFS= read -r name || [ -n "$name" ]; do
+          [ -n "$name" ] && DSETS="${DSETS:+$DSETS,}$OUT/prepared/$name"
+        done < "$OUT/prepared/datasets.txt"
+        echo "[train] datasets: $DSETS"
+        # Isaac-GR00T source at IsaacGr00tCommit, downloaded once per worker.
+        CODE_ENV="$(mktemp "${TMPDIR:-/tmp}/gr00t_code.XXXXXX")"
+        bash "$SCRIPT_DIR/run_step.sh" --workload train_gr00t --phase fetch_code --output-dir "$OUT" --timeout 1800 \
+          -- @python "$SCRIPT_DIR/gr00t_fetch.py" code --commit-file '{{Task.File.Gr00tCommit}}' --out-file "$CODE_ENV"
+        CODE="$(sed -n 's/^CODE=//p' "$CODE_ENV")"
+        # The base model and the backbone config from the Hugging Face Hub, once per worker.
+        MODEL_ENV="$(mktemp "${TMPDIR:-/tmp}/gr00t_model.XXXXXX")"
+        bash "$SCRIPT_DIR/run_step.sh" --workload train_gr00t --phase fetch_model --output-dir "$OUT" --timeout 3600 \
+          -- bash "$SCRIPT_DIR/train_gr00t_run.sh" --code-dir "$CODE" --online \
+          -- python "$SCRIPT_DIR/gr00t_fetch.py" model --model-id-file '{{Task.File.ModelId}}' \
+               --revision-file '{{Task.File.ModelRevision}}' --backbone-id-file '{{Task.File.BackboneId}}' \
+               --backbone-revision-file '{{Task.File.BackboneRevision}}' --out-file "$MODEL_ENV"
+        WEIGHTS="$(sed -n 's/^WEIGHTS=//p' "$MODEL_ENV")"
+        BACKBONE="$(sed -n 's/^BACKBONE=//p' "$MODEL_ENV")"
+        MODEL_ID="$(cat '{{Task.File.ModelId}}')"
+        MODEL_REV="$(cat '{{Task.File.ModelRevision}}')"
+        export GR00T_BACKBONE_DIR="$BACKBONE"
+        HARNESS=(bash "$SCRIPT_DIR/run_step.sh" --workload train_gr00t --output-dir "$OUT")
+        GR00T=(bash "$SCRIPT_DIR/train_gr00t_run.sh" --code-dir "$CODE")
+        echo "[train] base model: $MODEL_ID@$MODEL_REV at $WEIGHTS"
+        export GR00T_WEIGHTS_DIR="$WEIGHTS"
+        BASE=(--base-model "$WEIGHTS" --base-model-id "$MODEL_ID" --base-revision "$MODEL_REV")
+
+        # Optimizer / TuneVLLN / ActionRep / ImageAugment / TuneBackbone are allowedValues parameters.
+        RI=(--state-dropout {{Param.train_StateDropout}})
+        [ {{Param.train_ImageAugment}} = false ] && RI+=(--no-augment)
+        [ {{Param.train_ActionRep}} = absolute ] && RI+=(--absolute-actions)
+        COMMON=(--learning-rate {{Param.train_LearningRate}} --optim {{Param.train_Optimizer}} --tune-vlln {{Param.train_TuneVLLN}})
+        SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/gr00t-train.XXXXXX")"
+        # candidate = tuning[@per-step batch]; per-step batch x grad accum keeps BatchSize x GradAccum (global)
+        GLOBAL=$(( {{Param.train_BatchSize}} * {{Param.train_GradAccum}} ))
+        tune_args() { local t="${1%@*}" b=""; [ "$1" != "$t" ] && b="${1#*@}"
+                      case "$t" in none) echo -n "--tune-visual false --tune-top-llm-layers 0";;
+                                   visual) echo -n "--tune-visual true --tune-top-llm-layers 0";;
+                                   visual+top4) echo -n "--tune-visual true --tune-top-llm-layers 4";; esac
+                      if [ -n "$b" ]; then echo " --batch-size $b --grad-accum $(( GLOBAL / b )) --dataloader-workers 2";
+                      else echo " --batch-size {{Param.train_BatchSize}} --grad-accum {{Param.train_GradAccum}}"; fi; }
+        TB={{Param.train_TuneBackbone}}
+        LADDER="visual+top4@6 visual@6 visual@4 visual@3"
+        [ "$TB" = auto-visual ] && LADDER="visual@{{Param.train_BatchSize}} visual@6 visual@4 visual@3"
+        if [ "$TB" = auto ] || [ "$TB" = auto-visual ]; then
+          TB=none
+          for cand in $LADDER; do
+            tag="$(echo "$cand" | tr '+@' '__')"
+            echo "=== memory probe: $cand ==="
+            rm -f "$OUT/probe.json"
+            # shellcheck disable=SC2046
+            "${HARNESS[@]}" --phase "probe_$tag" --timeout "$(( $(left) < 3600 ? $(left) : 3600 ))" \
+              -- "${GR00T[@]}" -- python "$SCRIPT_DIR/train_gr00t_train.py" --dataset "$DSETS" "${BASE[@]}" \
+                   --output-dir "$OUT" --scratch-dir "$SCRATCH/probe" --max-steps 60 --probe-steps 30 \
+                   "${COMMON[@]}" --export-every 0 $(tune_args "$cand") || echo "[probe] $cand failed (OOM or error)"
+            RES=$(sed -n 's/.*"reserved_gib": *\([0-9.]*\).*/\1/p' "$OUT/probe.json" 2>/dev/null || true)
+            TOT=$(sed -n 's/.*"total_gib": *\([0-9.]*\).*/\1/p' "$OUT/probe.json" 2>/dev/null || true)
+            echo "[probe] $cand: reserved ${RES:-?} GiB of ${TOT:-?} GiB"
+            if [ -n "$RES" ] && [ -n "$TOT" ] && awk -v r="$RES" -v t="$TOT" 'BEGIN{exit !(r < t - 1.5)}'; then
+              echo "[probe] $cand FITS"; cp "$OUT/probe.json" "$OUT/probe_chosen.json"; TB=$cand; break
+            fi
+            if [ -f "$OUT/probe.json" ]; then mv "$OUT/probe.json" "$OUT/probe_$tag.json"; fi
+          done
+          rm -rf "$SCRATCH/probe"
+        fi
+        echo "[train] backbone tuning: $TB"
+        STEPS={{Param.train_MaxSteps}}
+        SPS=$(sed -n 's/.*"sec_per_step": *\([0-9.]*\).*/\1/p' "$OUT/probe_chosen.json" 2>/dev/null || true)
+        if [ -n "$SPS" ]; then   # keep the run inside the budget (1 h margin for load + exports)
+          FIT=$(awk -v t="$(left)" -v s="$SPS" 'BEGIN{printf "%d", (t - 3600) / (s * 1.1)}')
+          if [ "$FIT" -lt "$STEPS" ]; then echo "[train] $SPS s/step: MaxSteps $STEPS -> $FIT to fit the timeout"; STEPS=$FIT; fi
+        fi
+        echo "=== Fine-tune: $STEPS steps, global batch $GLOBAL, tuning $TB, actions {{Param.train_ActionRep}} ==="
+        # shellcheck disable=SC2046
+        "${HARNESS[@]}" --phase finetune --timeout "$(left)" \
+          --input "files=$WEIGHTS" --input "files=$GR00T_BACKBONE_DIR" \
+          --output "checkpoint=$OUT/checkpoint" --output "files=$OUT/train_summary.json" \
+          -- "${GR00T[@]}" -- python "$SCRIPT_DIR/train_gr00t_train.py" --dataset "$DSETS" "${BASE[@]}" \
+               --output-dir "$OUT" --scratch-dir "$SCRATCH/run" --max-steps "$STEPS" \
+               "${COMMON[@]}" --export-every {{Param.train_ExportEvery}} $(tune_args "$TB") "${RI[@]}"
+        rm -rf "$SCRATCH"
+  dependencies:
+  - dependsOn: 'train: Curate Data'
+- name: 'evaluate: Evaluate Policy in Simulation'
+  description: One scenario shard x policy seed of closed-loop episodes (GPU).
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: Scenario
+      type: INT
+      range: 1-{{Param.evaluate_NumScenarioShards}}
+    - name: Seed
+      type: INT
+      range: 1-{{Param.evaluate_NumSeeds}}
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 65536
+    - name: amount.worker.vcpu
+      min: 8
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: Gr00tCommit
+      type: TEXT
+      data: '{{Param.IsaacGr00tCommit}}'
+    - name: BackboneRevision
+      type: TEXT
+      data: '{{Param.Gr00tBackboneConfigRevision}}'
+    - name: BackboneId
+      type: TEXT
+      data: '{{Param.Gr00tBackboneConfigId}}'
+    - name: ModelRevision
+      type: TEXT
+      data: '{{Param.Gr00tModelRevision}}'
+    - name: ModelId
+      type: TEXT
+      data: '{{Param.Gr00tModelId}}'
+    - name: CkptDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/train/checkpoint'
+    - name: SceneDir
+      type: TEXT
+      data: '{{Param.evaluate_SceneDir}}'
+    - name: PosesFile
+      type: TEXT
+      data: '{{Param.evaluate_StartPosesFile}}'
+    - name: SimFile
+      type: TEXT
+      data: '{{Param.evaluate_SimSettingsFile}}'
+    - name: DiagDir
+      type: TEXT
+      data: '{{Param.evaluate_DiagnosticDir}}'
+    - name: ExtraArgs
+      type: TEXT
+      data: '{{Param.evaluate_ExtraEvalArgs}}'
+    - name: Instruction
+      type: TEXT
+      data: '{{Param.evaluate_Instruction}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/evaluate'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "{{Param.AcceptNvidiaOmniverseLicense}}" != true ]; then
+          echo "ERROR: this step starts Isaac Sim (Omniverse Kit), which requires accepting NVIDIA's license terms." >&2
+          echo "Read https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html" >&2
+          echo "and, if you accept them, resubmit with -p AcceptNvidiaOmniverseLicense=true." >&2
+          exit 1
+        fi
+        export OMNI_KIT_ACCEPT_EULA=YES
+        if [ "{{Param.AcceptNvidiaGr00tModelLicense}}" != true ]; then
+          echo "ERROR: this step downloads and runs the NVIDIA GR00T model, which requires accepting its license." >&2
+          echo "Read the model card and license at https://huggingface.co/nvidia/GR00T-N1.7-3B (its backbone is" >&2
+          echo "nvidia/Cosmos-Reason2-2B) and, if you accept them, resubmit with -p AcceptNvidiaGr00tModelLicense=true." >&2
+          exit 1
+        fi
+        export PAI_ACCEPT_NVIDIA_GR00T_LICENSE=true
+        CKPT="$(cat '{{Task.File.CkptDir}}')"
+        SCENE="$(cat '{{Task.File.SceneDir}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        # Isaac-GR00T source at IsaacGr00tCommit, downloaded once per worker.
+        CODE_ENV="$(mktemp "${TMPDIR:-/tmp}/gr00t_code.XXXXXX")"
+        bash "$SCRIPT_DIR/run_step.sh" --workload evaluate_gr00t --phase fetch_s{{Task.Param.Scenario}}_seed{{Task.Param.Seed}}_code --output-dir "$OUT" --timeout 1800 \
+          -- @python "$SCRIPT_DIR/gr00t_fetch.py" code --commit-file '{{Task.File.Gr00tCommit}}' --out-file "$CODE_ENV"
+        CODE="$(sed -n 's/^CODE=//p' "$CODE_ENV")"
+        # The base model and the backbone config from the Hugging Face Hub, once per worker.
+        MODEL_ENV="$(mktemp "${TMPDIR:-/tmp}/gr00t_model.XXXXXX")"
+        bash "$SCRIPT_DIR/run_step.sh" --workload evaluate_gr00t --phase fetch_s{{Task.Param.Scenario}}_seed{{Task.Param.Seed}}_model --output-dir "$OUT" --timeout 3600 \
+          -- bash "$SCRIPT_DIR/train_gr00t_run.sh" --code-dir "$CODE" --online \
+          -- python "$SCRIPT_DIR/gr00t_fetch.py" model --model-id-file '{{Task.File.ModelId}}' \
+               --revision-file '{{Task.File.ModelRevision}}' --backbone-id-file '{{Task.File.BackboneId}}' \
+               --backbone-revision-file '{{Task.File.BackboneRevision}}' --out-file "$MODEL_ENV"
+        WEIGHTS="$(sed -n 's/^WEIGHTS=//p' "$MODEL_ENV")"
+        BACKBONE="$(sed -n 's/^BACKBONE=//p' "$MODEL_ENV")"
+        SHARD=$(( ({{Task.Param.Seed}} - 1) * {{Param.evaluate_NumScenarioShards}} + {{Task.Param.Scenario}} ))
+        T={{Param.evaluate_StepTimeoutSeconds}}
+        bash "$SCRIPT_DIR/run_step.sh" --workload evaluate_gr00t \
+          --phase "eval_s{{Task.Param.Scenario}}_seed{{Task.Param.Seed}}" --output-dir "$OUT" --timeout "$T" \
+          --input "checkpoint=$CKPT" --input "files=$WEIGHTS" --input "files=$BACKBONE" \
+          --input "files=$CODE" --input "files=$SCENE" \
+          -- bash "$SCRIPT_DIR/evaluate_gr00t_task.sh" --shard "$SHARD" \
+               --scenario {{Task.Param.Scenario}} --seed {{Task.Param.Seed}} --out "$OUT" \
+               --checkpoint "$CKPT" --weights "$WEIGHTS" --backbone "$BACKBONE" --code "$CODE" --scene "$SCENE" \
+               --instruction-file '{{Task.File.Instruction}}' --poses-file '{{Task.File.PosesFile}}' \
+               --sim-file '{{Task.File.SimFile}}' --diag-file '{{Task.File.DiagDir}}' \
+               --extra-file '{{Task.File.ExtraArgs}}' --mode {{Param.evaluate_Mode}} --parity {{Param.evaluate_SimParity}} \
+               --aa {{Param.evaluate_RenderAA}} --episodes {{Param.evaluate_EpisodesPerShard}} \
+               --max-steps {{Param.evaluate_MaxEpisodeSteps}} --action-steps {{Param.evaluate_ActionSteps}} \
+               --ensemble-decay {{Param.evaluate_EnsembleDecay}} --video-episodes {{Param.evaluate_VideoEpisodes}} \
+               --pos-noise {{Param.evaluate_PosNoiseMM}} --yaw-noise {{Param.evaluate_YawNoiseDeg}} --base-seed {{Param.evaluate_BaseSeed}} \
+               --limit $(( T > 300 ? T - 120 : T ))
+  dependencies:
+  - dependsOn: 'train: Fine-tune Foundation Model'
+- name: 'evaluate: Summarize Evaluation'
+  description: eval_summary.json + eval_results/ from every shard (CPU).
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 4096
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: PosesFile
+      type: TEXT
+      data: '{{Param.evaluate_StartPosesFile}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/evaluate'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        POSES="$(cat '{{Task.File.PosesFile}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        if [ -n "$POSES" ]; then SET="$(basename "$POSES")"; else SET="6 sheet spots + noise"; fi
+        bash "$SCRIPT_DIR/run_step.sh" --workload evaluate_gr00t --phase summarize --output-dir "$OUT" \
+          --timeout {{Param.evaluate_StepTimeoutSeconds}} \
+          --output "eval_summary=$OUT/eval_summary.json" --output "files=$OUT/eval_results" \
+          -- @python "$SCRIPT_DIR/evaluate_gr00t_results.py" summarize --output-dir "$OUT" \
+               --scenario-shards {{Param.evaluate_NumScenarioShards}} --seeds {{Param.evaluate_NumSeeds}} \
+               --scenario-set "$SET" --setting mode={{Param.evaluate_Mode}} \
+               --setting episodes_per_shard={{Param.evaluate_EpisodesPerShard}} \
+               --setting max_episode_steps={{Param.evaluate_MaxEpisodeSteps}}
+  dependencies:
+  - dependsOn: 'evaluate: Evaluate Policy in Simulation'
+- name: 'report: Report Results'
+  hostRequirements:
+    attributes:
+    - name: attr.worker.os.family
+      anyOf:
+      - linux
+    amounts:
+    - name: amount.worker.vcpu
+      min: 2
+    - name: amount.worker.memory
+      min: 4096
+  script:
+    actions:
+      onRun:
+        command: bash
+        args:
+        - '{{Task.File.Run}}'
+    embeddedFiles:
+    - name: SummaryFile
+      type: TEXT
+      data: '{{Param.OutputDir}}/evaluate/eval_summary.json'
+    - name: ResultsDir
+      type: TEXT
+      data: '{{Param.report_EvalResultsDir}}'
+    - name: DatasetDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/annotate/dataset'
+    - name: TitleText
+      type: TEXT
+      data: '{{Param.report_Title}}'
+    - name: OutDir
+      type: TEXT
+      data: '{{Param.OutputDir}}/report'
+    - name: ScriptDir
+      type: TEXT
+      data: '{{Param.JobScriptDir}}'
+    - name: Run
+      type: TEXT
+      runnable: true
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        SUMMARY="$(cat '{{Task.File.SummaryFile}}')"
+        RESULTS="$(cat '{{Task.File.ResultsDir}}')"
+        DATASET="$(cat '{{Task.File.DatasetDir}}')"
+        OUT="$(cat '{{Task.File.OutDir}}')"
+        SCRIPT_DIR="$(cat '{{Task.File.ScriptDir}}')"
+        INPUTS=(--input "eval_summary=$SUMMARY")
+        ARGS=(--summary "$SUMMARY" --out "$OUT/report" --title "$(cat '{{Task.File.TitleText}}')")
+        if [ -n "$RESULTS" ]; then INPUTS+=(--input "files=$RESULTS"); ARGS+=(--results "$RESULTS"); fi
+        if [ -n "$DATASET" ]; then INPUTS+=(--input "dataset=$DATASET"); ARGS+=(--dataset "$DATASET"); fi
+        bash "$SCRIPT_DIR/run_step.sh" --workload report_eval --phase report --output-dir "$OUT" \
+          --timeout {{Param.report_StepTimeoutSeconds}} "${INPUTS[@]}" --output "files=$OUT/report" \
+          -- @python "$SCRIPT_DIR/report_eval_render.py" "${ARGS[@]}"
+  dependencies:
+  - dependsOn: 'annotate: Check Data Quality'
+  - dependsOn: 'evaluate: Summarize Evaluation'
+jobEnvironments:
+- name: SessionTmpdir
+  description: 'Point TMPDIR and the pip and uv caches at the session directory: service-managed Linux workers mount /tmp
+    as a 16 GiB tmpfs, which pip unpacking and dataset staging can fill.'
+  script:
+    actions:
+      onEnter:
+        command: bash
+        args:
+        - '{{Env.File.Enter}}'
+    embeddedFiles:
+    - name: Enter
+      type: TEXT
+      data: |
+        set -euo pipefail
+        mkdir -p "{{Session.WorkingDirectory}}/tmp" "{{Session.WorkingDirectory}}/cache/pip" "{{Session.WorkingDirectory}}/cache/uv"
+        echo "openjd_env: TMPDIR={{Session.WorkingDirectory}}/tmp"
+        echo "openjd_env: PIP_CACHE_DIR={{Session.WorkingDirectory}}/cache/pip"
+        echo "openjd_env: UV_CACHE_DIR={{Session.WorkingDirectory}}/cache/uv"
+- name: NvidiaLicenseChoice
+  description: Passes the license choices to the step scripts. runtime_env.sh sets the NVIDIA EULA variables only when AcceptNvidiaOmniverseLicense
+    is true.
+  variables:
+    PAI_ACCEPT_NVIDIA_OMNIVERSE_LICENSE: '{{Param.AcceptNvidiaOmniverseLicense}}'
+- name: HuggingFaceToken
+  description: With HuggingFaceTokenSecret set, reads that Secrets Manager secret with the queue role and exports it as HF_TOKEN,
+    redacted in session logs. Needs secretsmanager:GetSecretValue on the secret (and kms:Decrypt for a customer managed key).
+  script:
+    actions:
+      onEnter:
+        command: bash
+        args:
+        - '{{Env.File.Enter}}'
+    embeddedFiles:
+    - name: SecretId
+      type: TEXT
+      data: '{{Param.HuggingFaceTokenSecret}}'
+    - name: Enter
+      type: TEXT
+      data: |
+        set -euo pipefail
+        SECRET_ID="$(cat '{{Env.File.SecretId}}')"
+        if [ -z "$SECRET_ID" ]; then
+          echo "No HuggingFaceTokenSecret: Hugging Face downloads are anonymous."
+          exit 0
+        fi
+        command -v aws >/dev/null || { echo "ERROR: HuggingFaceTokenSecret is set but the AWS CLI is not on PATH" >&2; exit 1; }
+        RAW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)" \
+          || { echo "ERROR: could not read secret $SECRET_ID (does the queue role allow secretsmanager:GetSecretValue?)" >&2; exit 1; }
+        # Plain text, or JSON with an HF_TOKEN or token key (or a single key).
+        TOKEN="$(printf '%s' "$RAW" | python3 -c '
+        import json, sys
+        raw = sys.stdin.read().strip()
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            d = raw
+        if isinstance(d, dict):
+            d = d.get("HF_TOKEN") or d.get("token") or (next(iter(d.values())) if len(d) == 1 else "")
+        print(d if isinstance(d, str) else "")
+        ')"
+        unset RAW
+        [ -n "$TOKEN" ] || { echo "ERROR: secret $SECRET_ID holds no token (plain text, or JSON with HF_TOKEN or token)" >&2; exit 1; }
+        echo "openjd_redacted_env: HF_TOKEN=$TOKEN"
+        echo "HF_TOKEN set from $SECRET_ID"

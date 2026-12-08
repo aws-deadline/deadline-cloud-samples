@@ -1,0 +1,222 @@
+{
+ "note": "Right hand: thumb on the cube's +x face, index + middle + ring pads on the -x face, pinky tucked; cube -z face free (>= 6 mm protrudes). T_hand_cube is the cube pose in the right_hand_pitch_link frame at first contact. Left grasp = mirror through the hand's sagittal plane (see retarget_clips.py).",
+ "T_hand_cube": [
+  [
+   -0.0318137021376117,
+   -0.9982507816157942,
+   0.04983237260813206,
+   0.009133870398624806
+  ],
+  [
+   0.5397109210106992,
+   -0.05912144302593336,
+   -0.839771859921678,
+   0.07762351325137726
+  ],
+  [
+   0.8412490773237629,
+   0.00017882390138679316,
+   0.5406477207238833,
+   -0.14138388750261907
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "touch_q": {
+  "R_index_proximal_joint": -0.4459836174397125,
+  "R_middle_proximal_joint": -0.4795216944945783,
+  "R_ring_proximal_joint": -0.4468081560004688,
+  "R_pinky_proximal_joint": -1.3823061644306214,
+  "R_thumb_proximal_yaw_joint": -1.7399996396275568,
+  "R_thumb_proximal_pitch_joint": 0.6285641453322673
+ },
+ "command_q": {
+  "R_index_proximal_joint": -0.5659836174397125,
+  "R_middle_proximal_joint": -0.5995216944945783,
+  "R_ring_proximal_joint": -0.5668081560004687,
+  "R_pinky_proximal_joint": -1.3823061644306214,
+  "R_thumb_proximal_yaw_joint": -1.7399996396275568,
+  "R_thumb_proximal_pitch_joint": 0.7485641453322673
+ },
+ "preshape_open_q": {
+  "R_index_proximal_joint": 0.0,
+  "R_middle_proximal_joint": 0.0,
+  "R_ring_proximal_joint": 0.0,
+  "R_pinky_proximal_joint": -1.3823061644306214,
+  "R_thumb_proximal_yaw_joint": -1.7399996396275568,
+  "R_thumb_proximal_pitch_joint": 0.12856414533226734
+ },
+ "squeeze": {
+  "R_index_proximal_joint": -0.12,
+  "R_middle_proximal_joint": -0.12,
+  "R_ring_proximal_joint": -0.12,
+  "R_thumb_proximal_pitch_joint": 0.12
+ },
+ "design_cost": 0.0067150842403976285,
+ "contacts_mm": {
+  "thumb": {
+   "local": [
+    23.0,
+    0.42,
+    -0.01
+   ],
+   "sdf": -0.002982698984896337
+  },
+  "index": {
+   "local": [
+    -22.99,
+    -18.25,
+    3.74
+   ],
+   "sdf": -0.005034231466305439
+  },
+  "middle": {
+   "local": [
+    -23.0,
+    1.63,
+    -4.84
+   ],
+   "sdf": -0.0023511077944238234
+  },
+  "ring": {
+   "local": [
+    -22.85,
+    20.57,
+    1.17
+   ],
+   "sdf": -0.1509689267516351
+  }
+ },
+ "cube_protrusion_mm": 8.385513761693256,
+ "mujoco_validation": {
+  "held": true,
+  "slip_mm": 0.3168415299069397,
+  "slip_deg": 1.0303647126984132,
+  "settle_vs_design_mm": 6.46044079813347,
+  "settle_vs_design_deg": 1.0612732368330013,
+  "T_hand_cube_settled": [
+   [
+    -0.014821796019959262,
+    -0.9986225676053667,
+    0.050331717952119985,
+    0.009486708059196686
+   ],
+   [
+    0.5460837135920095,
+    -0.05025165300282243,
+    -0.836222069261538,
+    0.08109581766166651
+   ],
+   [
+    0.8375994819197937,
+    0.015091018512776477,
+    0.5460763399451987,
+    -0.13594735340691477
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ]
+ },
+ "seed": 2,
+ "finger_down_deg": [
+  25.0,
+  50.0
+ ],
+ "hold_margin": {
+  "friction_scale": 0.6,
+  "min_hand_kp_ok": 20.0,
+  "sweep": [
+   {
+    "hand_kp": 60.0,
+    "held": true,
+    "slip_mm": 0.2454217083703441,
+    "slip_deg": 0.9186557491226692,
+    "ok": true
+   },
+   {
+    "hand_kp": 20.0,
+    "held": true,
+    "slip_mm": 1.5619295509214508,
+    "slip_deg": 2.0712581612031515,
+    "ok": true
+   },
+   {
+    "hand_kp": 8.0,
+    "held": true,
+    "slip_mm": 3.4200180830994356,
+    "slip_deg": 1.4964655319200777,
+    "ok": false
+   },
+   {
+    "hand_kp": 4.0,
+    "held": true,
+    "slip_mm": 6.8118106729446914,
+    "slip_deg": 1.9038640318984563,
+    "ok": false
+   },
+   {
+    "hand_kp": 2.0,
+    "held": false,
+    "slip_mm": 219.3212782979549,
+    "slip_deg": 54.98433269330397,
+    "ok": false
+   },
+   {
+    "hand_kp": 1.0,
+    "held": false,
+    "slip_mm": 219.32121989279986,
+    "slip_deg": 54.98432736193226,
+    "ok": false
+   },
+   {
+    "hand_kp": 0.5,
+    "held": false,
+    "slip_mm": 219.32118401590486,
+    "slip_deg": 54.9843367971567,
+    "ok": false
+   }
+  ]
+ },
+ "isaac_inhand_delta": {
+  "T": [
+   [
+    0.9999073034646191,
+    -0.0016588240113185463,
+    -0.013514169638346495,
+    -0.000736100389697382
+   ],
+   [
+    0.00149702057567966,
+    0.9999271860378555,
+    -0.011974203598252357,
+    -0.0008979659861918926
+   ],
+   [
+    0.013533048714555228,
+    0.011952862641053021,
+    0.9998369795457528,
+    -0.0002849334570934753
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "clips": [
+   "trial_03_spot2"
+  ],
+  "note": "Hand-frame displacement of the cube from the design contact pose to its pose after the lift, measured by the Isaac Lab grasp-only replay (rigid mimic, SqueezeScale 0.25), mean over clips. Used by retarget_clips.py instead of the MuJoCo settle.",
+  "squeeze_scale": 0.25,
+  "mimic": "hard"
+ }
+}

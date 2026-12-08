@@ -1,0 +1,245 @@
+{
+ "joint_names": [
+  "left_shoulder_pitch_joint",
+  "left_shoulder_roll_joint",
+  "left_shoulder_yaw_joint",
+  "left_elbow_pitch_joint",
+  "left_wrist_yaw_joint",
+  "left_wrist_roll_joint",
+  "left_wrist_pitch_joint",
+  "right_shoulder_pitch_joint",
+  "right_shoulder_roll_joint",
+  "right_shoulder_yaw_joint",
+  "right_elbow_pitch_joint",
+  "right_wrist_yaw_joint",
+  "right_wrist_roll_joint",
+  "right_wrist_pitch_joint",
+  "waist_yaw_joint",
+  "waist_pitch_joint",
+  "waist_roll_joint",
+  "L_index_proximal_joint",
+  "L_middle_proximal_joint",
+  "L_pinky_proximal_joint",
+  "L_ring_proximal_joint",
+  "L_thumb_proximal_yaw_joint",
+  "R_index_proximal_joint",
+  "R_middle_proximal_joint",
+  "R_pinky_proximal_joint",
+  "R_ring_proximal_joint",
+  "R_thumb_proximal_yaw_joint",
+  "L_index_intermediate_joint",
+  "L_middle_intermediate_joint",
+  "L_pinky_intermediate_joint",
+  "L_ring_intermediate_joint",
+  "L_thumb_proximal_pitch_joint",
+  "R_index_intermediate_joint",
+  "R_middle_intermediate_joint",
+  "R_pinky_intermediate_joint",
+  "R_ring_intermediate_joint",
+  "R_thumb_proximal_pitch_joint",
+  "L_thumb_distal_joint",
+  "R_thumb_distal_joint"
+ ],
+ "init_q": [
+  0.0005082885036244988,
+  0.03585455194115639,
+  -0.021350445225834846,
+  -2.064314126968384,
+  0.021578731015324593,
+  0.03559035062789917,
+  0.49228084087371826,
+  0.0005082885036244988,
+  -0.03585455194115639,
+  0.021350445225834846,
+  -2.064314126968384,
+  -0.021578731015324593,
+  -0.03559035062789917,
+  0.49228084087371826,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0
+ ],
+ "control_hz": 20.0,
+ "T_world_robot": [
+  [
+   0.0,
+   -1.0000000000000002,
+   0.0,
+   0.0
+  ],
+  [
+   1.0000000000000002,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   1.0000000000000002,
+   0.93
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "T_world_base": [
+  [
+   0.9659258262890682,
+   -0.25881904510252074,
+   0.0,
+   0.25
+  ],
+  [
+   0.25881904510252074,
+   0.9659258262890682,
+   0.0,
+   0.34
+  ],
+  [
+   0.0,
+   0.0,
+   1.0,
+   0.994
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "table_top_z_world": 0.994,
+ "cube_start_z_base": 0.023,
+ "cube_start_yaw_deg_demos": {
+  "mean": -0.8333333333333334,
+  "min": -2.5,
+  "max": 1.5000000000000002
+ },
+ "spots_base_m": {
+  "1": [
+   -0.085,
+   0.0
+  ],
+  "2": [
+   0.085,
+   0.0
+  ],
+  "3": [
+   -0.062,
+   -0.072
+  ],
+  "4": [
+   0.062,
+   -0.072
+  ],
+  "5": [
+   -0.062,
+   0.072
+  ],
+  "6": [
+   0.062,
+   0.072
+  ]
+ },
+ "spots_in_demos": [
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6"
+ ],
+ "mimic": {
+  "L_index_intermediate_joint": {
+   "ref": "L_index_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 0.0,
+   "fitted": false,
+   "from_right_hand": true
+  },
+  "L_middle_intermediate_joint": {
+   "ref": "L_middle_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 0.0,
+   "fitted": false,
+   "from_right_hand": true
+  },
+  "L_ring_intermediate_joint": {
+   "ref": "L_ring_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 0.0,
+   "fitted": false,
+   "from_right_hand": true
+  },
+  "L_pinky_intermediate_joint": {
+   "ref": "L_pinky_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 0.0,
+   "fitted": false,
+   "from_right_hand": true
+  },
+  "R_index_intermediate_joint": {
+   "ref": "R_index_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 1.1920928955078125e-07,
+   "fitted": true
+  },
+  "R_middle_intermediate_joint": {
+   "ref": "R_middle_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 5.960464477539063e-08,
+   "fitted": true
+  },
+  "R_ring_intermediate_joint": {
+   "ref": "R_ring_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 1.1920928955078125e-07,
+   "fitted": true
+  },
+  "R_pinky_intermediate_joint": {
+   "ref": "R_pinky_proximal_joint",
+   "mult": 1.128,
+   "max_resid_rad": 3.5762786865234375e-07,
+   "fitted": true
+  },
+  "L_thumb_distal_joint": {
+   "ref": "L_thumb_proximal_pitch_joint",
+   "mult": 0.974,
+   "max_resid_rad": 0.0,
+   "fitted": false,
+   "from_right_hand": true
+  },
+  "R_thumb_distal_joint": {
+   "ref": "R_thumb_proximal_pitch_joint",
+   "mult": 0.974,
+   "max_resid_rad": 1.1920928955078125e-07,
+   "fitted": true
+  }
+ }
+}

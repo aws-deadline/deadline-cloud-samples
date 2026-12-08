@@ -1,16 +1,25 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-"""Synthetic ``quest-capture`` sessions, for trying the bundle without a headset (stdlib only).
+"""Synthetic ``quest-capture`` sessions, for trying the bundles without a headset (stdlib only).
 
     make_sample_sessions.py --out DIR [--sessions anchored,lost,unanchored,webxr] [--rate 60]
+    make_sample_sessions.py --out DIR --task trophy [--count 4] [--rate 60] [--seed 0]
 
 Writes ``DIR/<session>/session.jsonl`` and ``DIR/sessions.txt``. Each session is one right-hand
 pick-and-place of a 46 mm cube on a table: rest, reach, pinch, lift, carry, place, open,
 retreat, rest. The left hand rests on the table.
 
+The default task, ``pick_place``, writes one session of each kind:
+
     anchored    openxr26 joints, touch-point calibration, a 50 ms right-hand dropout (bridged)
     lost        as anchored, but the right hand is untracked from 1.2 s to 4.4 s (flagged)
     unanchored  as anchored, without calibration (task frame unanchored)
     webxr       webxr25 joints, calibration as a T_xr_world header (as from a spatial anchor)
+
+``--task trophy`` writes ``--count`` calibrated sessions of the quest3_to_policy example's task
+instead: pick the cube up from one of six spots around the trophy base and put it in the base's
+socket. They are named ``trial_NN_spotK`` (spot K = 1-6 in turn), vary a little in timing and
+cube position (seeded), and come with ``DIR/scene.json``, the task geometry that example reads.
+quest3_to_policy/scripts/ holds an identical copy of this file, which its job runs.
 """
 
 from __future__ import annotations
@@ -23,6 +32,7 @@ import random
 import sys
 
 KINDS = ("anchored", "lost", "unanchored", "webxr")
+TASKS = ("pick_place", "trophy")
 
 DURATION = 6.0
 CUBE_START = (0.05, 0.10)  # world xy (m); z = 0.023 (half the edge)
@@ -251,31 +261,181 @@ def make_session(name, rate=60.0, seed=0):
     return lines
 
 
+# ------------------------------------------------------------ the trophy --
+
+#: The quest3_to_policy task, in its world frame: origin at the bottom center of the trophy base,
+#: +X right, +Y away from the person, +Z up, meters. The cube starts on one of six spots and ends
+#: corner-down in the base's socket.
+TROPHY_SCENE = {
+    "units": "m",
+    "task": "pick up the cube and seat it corner-down in the trophy base",
+    "hand": "right",
+    "object": {"shape": "cube", "edge": 0.046},
+    "object_start": {
+        "clip_regex": r"spot(\d+)",
+        "xy": {
+            "1": [-0.085, 0.0],
+            "2": [0.085, 0.0],
+            "3": [-0.062, -0.072],
+            "4": [0.062, -0.072],
+            "5": [-0.062, 0.072],
+            "6": [0.062, 0.072],
+        },
+    },
+    "target": {
+        "center": [0.0, 0.0, 0.06473],
+        "quat_wxyz": [0.88073, -0.280729, -0.36407, 0.113835],
+    },
+}
+TROPHY_REST = (0.22, -0.16, 0.06)  # right pinch center at rest, in front and to the right
+TROPHY_LEFT_REST = (-0.25, -0.16, 0.03)
+TROPHY_HEAD = (0.04, -0.42, 0.50)
+TROPHY_LOOK = (0.0, 0.0, 0.03)
+
+
+def trophy_session_names(count):
+    return [f"trial_{i:02d}_spot{(i - 1) % 6 + 1}" for i in range(1, count + 1)]
+
+
+def trophy_keys(name, seed):
+    """Pinch-center and aperture keyframes for one trophy take, with seeded variation."""
+    rng = random.Random(f"{name}-{seed}")
+    spot = TROPHY_SCENE["object_start"]["xy"][name.rsplit("spot", 1)[1]]
+    cube = (spot[0] + rng.uniform(-0.002, 0.002), spot[1] + rng.uniform(-0.002, 0.002), 0.023)
+    seat = tuple(TROPHY_SCENE["target"]["center"])
+    s = rng.uniform(0.9, 1.1)  # overall pace
+
+    def T(t):
+        return round(t * s, 3)
+
+    pinch = [
+        (0.0, TROPHY_REST),
+        (T(1.5), TROPHY_REST),
+        (T(3.2), (cube[0], cube[1], 0.10)),
+        (T(4.0), cube),
+        (T(4.8), cube),
+        (T(5.8), (cube[0], cube[1], 0.16)),
+        (T(7.4), (seat[0], seat[1], 0.16)),
+        (T(8.4), seat),
+        (T(9.2), seat),
+        (T(10.4), (seat[0], seat[1], 0.16)),
+        (T(11.8), TROPHY_REST),
+        (T(13.0), TROPHY_REST),
+    ]
+    aperture = [
+        (0.0, (0.085,)),
+        (T(4.1), (0.085,)),
+        (T(4.7), (0.044,)),
+        (T(9.2), (0.044,)),
+        (T(9.9), (0.085,)),
+        (T(13.0), (0.085,)),
+    ]
+    return pinch, aperture, T(13.0)
+
+
+def trophy_head_pose_xr(t):
+    eye = add(
+        TROPHY_HEAD,
+        (0.008 * math.sin(1.1 * t), 0.004 * math.sin(0.6 * t), 0.003 * math.sin(0.9 * t)),
+    )
+    look = add(TROPHY_LOOK, (0.02 * math.sin(0.4 * t), 0.0, 0.0))
+    e, l_ = xr_point(eye), xr_point(look)
+    f = norm(sub(l_, e))
+    r = norm(cross(f, (0.0, 1.0, 0.0)))
+    u = cross(r, f)
+    return list(e) + quat_xyzw(cols(r, u, mul(f, -1.0)))
+
+
+def make_trophy_session(name, rate=60.0, seed=0):
+    rng = random.Random(f"{name}-{seed}-jitter")
+    pinch, aperture, duration = trophy_keys(name, seed)
+    up = (0.0, 0.0, TOUCH_R)
+    header = {
+        "type": "header",
+        "format": "quest-capture",
+        "version": 1,
+        "source": "synthetic",
+        "device": "synthetic Quest 3",
+        "reference_space": "local-floor",
+        "joint_set": "openxr26",
+        "task": TROPHY_SCENE["task"],
+        "hand": "right",
+        "recorder": "make_sample_sessions.py --task trophy",
+        "world": {
+            "points": {
+                "origin": list(xr_point(up)),
+                "x": list(xr_point(add((0.2, 0, 0), up))),
+                "y": list(xr_point(add((0, 0.2, 0), up))),
+            },
+            "touch_radius_m": TOUCH_R,
+        },
+    }
+    lines = [header]
+    q_hand = {s: quat_xyzw(matmul(R_XR_WORLD, joint_rotation_world(s))) for s in ("right", "left")}
+    t, k = 0.0, 0
+    while t <= duration + 1e-9:
+        c = keyframes(t, pinch)
+        ap = keyframes(t, aperture)[0]
+        hands = {}
+        for side, center in (("right", c), ("left", TROPHY_LEFT_REST)):
+            js = hand_joints_world(center, ap if side == "right" else 0.07, side)
+            js = [lerp(js[0], js[11], 0.5)] + js  # openxr26: the palm first
+            hands[side] = [
+                [round(v, 6) for v in xr_point(p)] + [round(q, 6) for q in q_hand[side]] for p in js
+            ]
+        lines.append(
+            {
+                "type": "frame",
+                "t": round(10.0 + t, 6),
+                "head": [round(v, 6) for v in trophy_head_pose_xr(t)],
+                "hands": hands,
+                "conf": {"right": 1.0, "left": 1.0},
+            }
+        )
+        k += 1
+        t = k / rate + rng.uniform(-0.002, 0.002)
+    return lines
+
+
+def write_sessions(out, sessions):
+    """sessions: [(name, lines)]. Writes DIR/<name>/session.jsonl and DIR/sessions.txt."""
+    os.makedirs(out, exist_ok=True)
+    for name, lines in sessions:
+        d = os.path.join(out, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "session.jsonl"), "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(rec, separators=(",", ":")) + "\n" for rec in lines)
+    with open(os.path.join(out, "sessions.txt"), "w", encoding="utf-8") as fh:
+        fh.write("".join(name + "\n" for name, _lines in sessions))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--out", required=True)
-    ap.add_argument("--sessions", default=",".join(KINDS))
+    ap.add_argument("--task", choices=TASKS, default="pick_place")
+    ap.add_argument("--sessions", default=",".join(KINDS), help="pick_place: the kinds to write")
+    ap.add_argument("--count", type=int, default=4, help="trophy: how many takes to write")
     ap.add_argument("--rate", type=float, default=60.0)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
+    if a.task == "trophy":
+        if a.count < 1:
+            print("ERROR: --count must be at least 1", file=sys.stderr)
+            return 2
+        names = trophy_session_names(a.count)
+        write_sessions(a.out, [(n, make_trophy_session(n, a.rate, a.seed)) for n in names])
+        with open(os.path.join(a.out, "scene.json"), "w", encoding="utf-8") as fh:
+            json.dump(TROPHY_SCENE, fh, indent=1)
+        print(f"{len(names)} sample trophy sessions in {a.out}")
+        return 0
     names = [s.strip() for s in a.sessions.split(",") if s.strip()]
     bad = [n for n in names if n not in KINDS]
     if bad:
         print(f"ERROR: unknown session kind(s) {bad}; use {', '.join(KINDS)}", file=sys.stderr)
         return 2
-    os.makedirs(a.out, exist_ok=True)
-    for n in names:
-        d = os.path.join(a.out, n)
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "session.jsonl"), "w", encoding="utf-8") as fh:
-            fh.writelines(
-                json.dumps(rec, separators=(",", ":")) + "\n"
-                for rec in make_session(n, a.rate, a.seed)
-            )
-    with open(os.path.join(a.out, "sessions.txt"), "w", encoding="utf-8") as fh:
-        fh.write("".join(n + "\n" for n in names))
+    write_sessions(a.out, [(n, make_session(n, a.rate, a.seed)) for n in names])
     print(f"{len(names)} sample sessions in {a.out}")
     return 0
 

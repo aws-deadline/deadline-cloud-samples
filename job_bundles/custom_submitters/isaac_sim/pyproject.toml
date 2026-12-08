@@ -90,6 +90,8 @@ exclude = ["^src/deadline/isaac_sim_submitter/kit_extension/"]
 
 [tool.ruff]
 line-length = 100
+# The quest3_to_policy example's pipeline scripts keep the 120-column style they were written in.
+extend-exclude = ["examples/quest3_to_policy/scripts"]
 
 [tool.ruff.lint]
 ignore = ["E501"]
@@ -101,6 +103,7 @@ known-first-party = [
 
 [tool.black]
 line-length = 100
+extend-exclude = "examples/quest3_to_policy/scripts"
 
 [tool.pytest.ini_options]
 xfail_strict = true

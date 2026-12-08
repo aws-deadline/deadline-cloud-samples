@@ -1,0 +1,13 @@
+# Runtime layer requirements (format: runtime_setup.py) for the Isaac side of BOTH GR00T bundles (finetune/ and
+# evaluate/ ship this file verbatim as scripts/workload_requirements.txt). Keep the two identical: the GR00T venv
+# is built on the Python 3.12 below, whose path is inside this environment's directory, so identical files mean
+# the fine-tune job's GR00T venv is reused by the evaluate job on the same fleet volume.
+#
+# CPython 3.12 for Isaac-GR00T (requires >=3.12,<3.13; the image's Isaac python is 3.11, its system python 3.10).
+# python-build-standalone install_only build; sha256 from the GitHub release asset digest.
+--tarball https://github.com/astral-sh/python-build-standalone/releases/download/20251031/cpython-3.12.12%2B20251031-x86_64-unknown-linux-gnu-install_only.tar.gz 80c3882f14e15cef8260ef5257d198e8f4371ca265887431d939e0d561de3253
+# FFmpeg 7.1 shared libraries + binary: torchcodec 0.8 (GR00T's video decoder) needs FFmpeg 4-7 shared libs,
+# and mp4_writer.py pipes rollout frames to an ffmpeg binary the image lacks. Same build the replay bundle uses.
+--tarball https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-31-14-10/ffmpeg-n7.1.5-12-g1fdbca85aa-linux64-lgpl-shared-7.1.tar.xz f5f0ad52c6ee28a222eb10838c231469a10ad325f84063d3bc0aadf08164b3ec
+# Kit links these X11 libraries even headless .
+--apt libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 libxkbcommon0 libxkbcommon-x11-0

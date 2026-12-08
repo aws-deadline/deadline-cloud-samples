@@ -1,0 +1,4 @@
+opencv-python-headless>=4.8,<4.11
+scipy>=1.14
+pyarrow>=15,<24
+pandas<3
