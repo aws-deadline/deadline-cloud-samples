@@ -6,7 +6,7 @@ file system backed by an Amazon S3 bucket. Workers mount an
 through S3 Files Endpoints, which connect over IAM-authenticated TLS on port 443. You don't need a
 VPC, mount targets, a VPC resource endpoint, or an AWS RAM share.
 
-If your storage already lives in your own VPC (for example FSx or an NFS server), see
+If your storage is in your own VPC, such as FSx or an NFS server, see
 [SMF with VPC and FSx](../smf_vpc_fsx/) instead.
 
 ```mermaid
@@ -47,7 +47,8 @@ aws configure set credential_process "$DEADLINE_FLEET_ROLE_CREDENTIAL_PROCESS" -
 mkdir -p /mnt/s3files && mount -t s3files -o accesspoint=<access-point-id>,awsprofile=deadline-fleet <file-system-id>:/ /mnt/s3files
 ```
 
-The mount helper reauthenticates every few minutes, so it needs credentials that outlive the script.
+The mount helper reauthenticates every 5 minutes, so it needs credentials that keep working after the
+script exits.
 `DEADLINE_FLEET_ROLE_CREDENTIAL_PROCESS` points to a script that prints the Fleet Role credentials
 the worker agent keeps refreshed, and the `deadline-fleet` profile hands it to the mount helper. Service-managed fleet
 AMIs include `amazon-efs-utils`, which provides `mount -t s3files`.
@@ -57,7 +58,7 @@ The fleet role gets these permissions:
 | Action | Why |
 |---|---|
 | `s3files:CreateMountSession` | The mount helper calls it to get connection details. |
-| `s3files:ClientMount`, `s3files:ClientWrite` | Read and write, only through the sample's access point. |
+| `s3files:ClientMount`, `s3files:ClientWrite` | Read and write through the sample's access point. |
 | `s3files-endpoint:ClientMount`, `s3files-endpoint:ClientWrite` | The same access over S3 Files Endpoints. |
 | `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket` under `deadline/` | The client reads large files directly from S3, limited to the access point's root directory. |
 
@@ -99,8 +100,8 @@ test job checksums them.
 
 * **Every queue on the fleet sees the mount**, because it's made once per worker with the fleet
   role. Use a separate fleet for queues that must not share data.
-* **Credentials.** Only root and the worker agent user can run the credential process. Jobs run as
-  a separate job user, which can't, so don't set the queue to run jobs as the worker agent user.
+* **Credentials.** Root and the worker agent user can run the credential process, and job users
+  can't. Don't set the queue to run jobs as the worker agent user.
 * **Revoking access.** When you remove the fleet role's permissions, S3 Files rejects existing
   connections at their next reauthentication, within 5 minutes.
 * **Cost.** S3 Files Endpoints have no additional charge. You pay for S3 Files storage and access,
@@ -119,9 +120,9 @@ The bucket is retained. Empty it (including all object versions) and delete it y
 Host configuration output is in the worker's log stream in the `/aws/deadline/<farm-id>/<fleet-id>`
 log group. The mount helper logs to `/var/log/amazon/efs/mount.log` on the worker.
 
-| Symptom | Likely cause |
+| Symptom | Cause |
 |---|---|
-| Workers start and stop repeatedly and jobs stay Ready | The host configuration script is failing. Check the worker log. |
+| Workers keep starting and stopping, and jobs stay Ready | The host configuration script is failing. Check the worker log. |
 | `DEADLINE_FLEET_ROLE_CREDENTIAL_PROCESS: unbound variable` | The worker agent is older than 0.33.8. |
 | `Failed to resolve "<az>.fs-....s3files.<region>.on.aws"` | `amazon-efs-utils` is older than 4.0.0, which is the first version with S3 Files Endpoints. |
 | `Access denied` | The fleet role is missing an `s3files` or `s3files-endpoint` action, or an SCP denies `s3files-endpoint:*`. |
