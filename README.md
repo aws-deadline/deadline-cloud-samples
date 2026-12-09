@@ -1,7 +1,7 @@
 # AWS Deadline Cloud samples
 
 Build, submit, and operate real workloads on [AWS Deadline Cloud](https://aws.amazon.com/deadline-cloud/).
-Start with the task you want to complete. Each sample stays self-contained in its existing directory.
+Start with the task you want to complete. Each sample is self-contained in its own directory.
 
 ## What do you want to do?
 
@@ -12,6 +12,7 @@ Start with the task you want to complete. Each sample stays self-contained in it
 | Render with a DCC | [Blender render](job_bundles/blender_render/), [Maya CLI render](job_bundles/maya_cli_render/), or browse the [job bundles](job_bundles/) |
 | Run a new DCC or application | Read about [custom software delivery](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/deploy-custom-software.html), then browse [Conda recipes](conda_recipes/), [host configuration scripts](host_configuration_scripts/), [containers](containers/), and [job bundles](job_bundles/) |
 | Deliver custom plugins | Read about [Plugin Sync](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/plugin-sync.html), then compare [plugin packages](conda_recipes/), [host installations](host_configuration_scripts/), and [queue environments](queue_environments/) |
+| Run robotics and physical AI workloads | Browse the [physical AI index](physical-ai/) for simulation, synthetic data, policy training, and evaluation samples |
 | Connect studio systems | Browse [submission hooks](submission_hooks/), [custom submitters](job_bundles/custom_submitters/), [queue environments](queue_environments/), and [event notifications](cloudformation/notification_templates/) |
 | Find a specific example | Use the [repository map](#repository-map), then browse that area's complete category table |
 | Create a sample with an AI agent | Inspect [skills](skills/) for a matching task guide |
@@ -47,6 +48,7 @@ or run licensed software; review parameters, IAM permissions, licensing, and cle
 | [Job bundles](job_bundles/) | Define OpenJD rendering, simulation, ML, scientific, and utility jobs. |
 | [Conda recipes](conda_recipes/) | Build applications, adaptors, renderers, and plugins into versioned packages. |
 | [Containers](containers/) | Build worker-compatible or application container images. |
+| [Physical AI](physical-ai/) | Find robotics, simulation, synthetic data, and policy training samples across all areas. |
 | [Queue environments](queue_environments/) | Prepare Conda, Rez, pip, caching, and licensing once per worker session. |
 | [Host configuration scripts](host_configuration_scripts/) | Install privileged software and configure service-managed fleet worker hosts. |
 | [Submission hooks](submission_hooks/) | Inspect or modify job bundles immediately before submission. |
