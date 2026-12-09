@@ -60,12 +60,8 @@ steps:
             fi
             echo "Job user can't $description"
         }
-        CREDENTIALS_HELPER=/usr/local/sbin/deadline-fleet-role-credentials
-        [ -e "$CREDENTIALS_HELPER" ] || { echo "ERROR: $CREDENTIALS_HELPER is missing"; exit 1; }
-        expect_denied "read the credentials helper" cat "$CREDENTIALS_HELPER"
-        expect_denied "run the credentials helper" "$CREDENTIALS_HELPER"
         expect_denied "read the mount's AWS profile" cat /root/.aws/config
-        expect_denied "list the worker agent's credentials" ls /var/lib/deadline/credentials
+        expect_denied "list the worker agent's credentials and credential process" ls /var/lib/deadline/credentials
         expect_denied "list the mount helper's certificates and keys" ls /var/run/efs
 
         OUTPUT_DIR="$MOUNT_PATH/test-output"

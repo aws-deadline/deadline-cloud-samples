@@ -360,68 +360,14 @@ Resources:
         ScriptBody: !Sub
           - |
             #!/bin/bash
-            # Mounts the S3 file system through S3 Files Endpoints with the fleet role.
             set -euo pipefail
-
-            FILE_SYSTEM_ID="${FileSystemId}"
-            ACCESS_POINT_ID="${AccessPointId}"
-            MOUNT_PATH="${MountPath}"
-            MIN_EFS_UTILS_VERSION=4.0.0
-            AWS_PROFILE_NAME=deadline-fleet-s3files
-            CREDENTIALS_HELPER=/usr/local/sbin/deadline-fleet-role-credentials
-
-            efs_utils_version() {
-              rpm -q --qf '%{VERSION}' amazon-efs-utils 2>/dev/null || echo 0
-            }
-
-            version_at_least() {
-              [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
-            }
-
-            # Service-managed fleet AMIs pin the Amazon Linux 2023 release they were built with.
-            # amazon-efs-utils 4.0.0 shipped in release 2023.12.20261119, so install it from the
-            # latest release. This also installs the latest release of any dependencies it needs.
-            echo "Installing amazon-efs-utils from the latest Amazon Linux 2023 release"
-            dnf install -y -q --releasever=latest 'amazon-efs-utils-4.*' python3-botocore
-
-            echo "amazon-efs-utils $(efs_utils_version) installed"
-            if ! version_at_least "$(efs_utils_version)" "$MIN_EFS_UTILS_VERSION"; then
-              echo "ERROR: S3 Files Endpoints need amazon-efs-utils $MIN_EFS_UTILS_VERSION or later."
-              exit 1
-            fi
-
-            # The mount helper, efs-proxy, and the watchdog reauthenticate every few minutes and
-            # don't read credentials from environment variables, so give them a profile whose
-            # credential_process returns the fleet role credentials that the worker agent keeps
-            # refreshed on disk. The file is already in credential_process format.
-            cat > "$CREDENTIALS_HELPER" <<HELPER
-            #!/bin/bash
-            exec cat "/var/lib/deadline/credentials/$DEADLINE_WORKER_ID.json"
-            HELPER
-            chown root:root "$CREDENTIALS_HELPER"
-            chmod 0700 "$CREDENTIALS_HELPER"
-
-            mkdir -p /root/.aws
-            chmod 0700 /root/.aws
-            touch /root/.aws/config
-            if ! grep -q "^\[profile $AWS_PROFILE_NAME\]" /root/.aws/config; then
-              printf '\n[profile %s]\ncredential_process = %s\nregion = %s\n' \
-                "$AWS_PROFILE_NAME" "$CREDENTIALS_HELPER" "${AWS::Region}" >> /root/.aws/config
-            fi
-
-            mkdir -p "$MOUNT_PATH"
-            if mountpoint -q "$MOUNT_PATH"; then
-              echo "$MOUNT_PATH is already mounted"
-            else
-              echo "Mounting $FILE_SYSTEM_ID through access point $ACCESS_POINT_ID at $MOUNT_PATH"
-              env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
-                mount -t s3files -o "accesspoint=$ACCESS_POINT_ID,awsprofile=$AWS_PROFILE_NAME" \
-                "$FILE_SYSTEM_ID:/" "$MOUNT_PATH"
-            fi
-            findmnt -T "$MOUNT_PATH"
+            # Worker agent 0.33.8+ provides a Fleet Role credential process that stays valid for the
+            # life of the worker, so the mount keeps working after the script's credentials expire.
+            aws configure set credential_process "$DEADLINE_FLEET_ROLE_CREDENTIAL_PROCESS" --profile deadline-fleet
+            mkdir -p ${MountPath} && mount -t s3files -o accesspoint=${AccessPointId},awsprofile=deadline-fleet ${FileSystemId}:/ ${MountPath}
           - FileSystemId: !GetAtt FileSystem.FileSystemId
             AccessPointId: !GetAtt AccessPoint.AccessPointId
-        ScriptTimeoutSeconds: 600
+        ScriptTimeoutSeconds: 300
 
   DeadlineQueue:
     Type: AWS::Deadline::Queue
