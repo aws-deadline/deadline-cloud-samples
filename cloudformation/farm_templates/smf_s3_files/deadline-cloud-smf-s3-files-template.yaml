@@ -361,8 +361,6 @@ Resources:
           - |
             #!/bin/bash
             set -euo pipefail
-            # Worker agent 0.33.8+ provides a Fleet Role credential process that stays valid for the
-            # life of the worker, so the mount keeps working after the script's credentials expire.
             aws configure set credential_process "$DEADLINE_FLEET_ROLE_CREDENTIAL_PROCESS" --profile deadline-fleet
             mkdir -p ${MountPath} && mount -t s3files -o accesspoint=${AccessPointId},awsprofile=deadline-fleet ${FileSystemId}:/ ${MountPath}
           - FileSystemId: !GetAtt FileSystem.FileSystemId
