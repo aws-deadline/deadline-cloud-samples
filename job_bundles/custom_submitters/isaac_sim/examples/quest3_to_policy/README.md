@@ -63,9 +63,9 @@ The GR00T inputs are downloaded on the worker by `scripts/gr00t_fetch.py`, only 
 and Evaluate steps and only after the license check passes:
 
 * the model checkpoint, `Gr00tModelId` at `Gr00tModelRevision`, from Hugging Face;
-* the VLM backbone's config and tokenizer files (no weights), `Gr00tBackboneConfigId`: the ungated
-  `Qwen/Qwen3-VL-2B-Instruct` stands in for the gated `nvidia/Cosmos-Reason2-2B`, because every
-  backbone weight comes from the GR00T checkpoint;
+* the VLM backbone's config and tokenizer files (no weights), `Gr00tBackboneConfigId`. The job uses
+  the ungated `Qwen/Qwen3-VL-2B-Instruct` files instead of the gated `nvidia/Cosmos-Reason2-2B`,
+  because every backbone weight comes from the GR00T checkpoint;
 * the Isaac-GR00T source at `IsaacGr00tCommit`, from GitHub.
 
 Training and evaluation then run with the Hugging Face Hub offline. The fine-tuned checkpoint holds
