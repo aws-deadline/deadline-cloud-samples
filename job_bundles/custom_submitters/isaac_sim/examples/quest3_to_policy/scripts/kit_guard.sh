@@ -10,6 +10,8 @@
 #   * A wall-clock limit kills the whole process group: TERM, then KILL after 15 s.
 #   * A log watcher kills it early on a Vulkan device loss ("GPU crash is detected", ERROR_DEVICE_LOST):
 #     Kit can hang for hours after one instead of exiting.
+#   * A watchdog in its own session kills the group if this script dies first (the task is canceled: the
+#     worker agent signals the task's process group, which Kit is not in) or the limit passes by 60 s.
 #
 # Exit codes: the command's own; 124 = wall-clock limit; 75 = GPU crash detected.
 #
@@ -38,6 +40,14 @@ nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,temperature.
 
 setsid "$@" > "$LOG" 2>&1 < /dev/null &
 PID=$!
+setsid bash -c '
+  guard=$1 pgid=$2 deadline=$(( $(date +%s) + $3 + 60 ))
+  while kill -0 -- "-$pgid" 2>/dev/null; do
+    if ! kill -0 "$guard" 2>/dev/null || [ "$(date +%s)" -ge "$deadline" ]; then
+      kill -TERM -- "-$pgid" 2>/dev/null; sleep 15; kill -KILL -- "-$pgid" 2>/dev/null; exit 0
+    fi
+    sleep 5
+  done' kit_guard_watchdog "$$" "$PID" "$LIMIT" < /dev/null > /dev/null 2>&1 &
 tail -n +1 -F "$LOG" 2>/dev/null &
 TAIL=$!
 
