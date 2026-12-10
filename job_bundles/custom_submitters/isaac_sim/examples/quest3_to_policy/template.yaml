@@ -442,7 +442,7 @@ parameterDefinitions:
   default: 1
   minValue: 0
   maxValue: 50
-  description: Reach-phase (approach, descend) perturbed variants per source plan. 0 skips the kind.
+  description: Reach-phase (approach, descend) perturbed variants per source plan. 0 skips the kind. Both 0 trains without recovery data.
   userInterface:
     control: SPIN_BOX
     label: 'Generate data (recovery): Reach variants per source'
@@ -452,7 +452,7 @@ parameterDefinitions:
   default: 1
   minValue: 0
   maxValue: 50
-  description: Carry-phase (transport, insert; object in hand) perturbed variants per source plan. 0 skips the kind.
+  description: Carry-phase (transport, insert; object in hand) perturbed variants per source plan. 0 skips the kind. Both 0 trains without recovery data.
   userInterface:
     control: SPIN_BOX
     label: 'Generate data (recovery): Carry variants per source'
@@ -1619,6 +1619,10 @@ steps:
         set -euo pipefail
         OUT="$PAI_OUTPUT_DIR/recovery"
         REPO_ID="$(cat '{{Task.File.RepoId}}')"
+        if [ $(({{Param.recovery_DartReachPerSource}} + {{Param.recovery_DartCarryPerSource}})) -eq 0 ]; then
+          echo "both recovery kinds are off; training uses the augment dataset only"
+          exit 0
+        fi
         bash "$PAI_SCRIPT_DIR/run_step.sh" --workload recovery_dart --phase merge --output-dir "$OUT" \
           --timeout {{Param.recovery_StepTimeoutSeconds}} --output "dataset=$OUT/dataset" \
           -- python "$PAI_SCRIPT_DIR/recovery_dart_merge.py" --kind-dir "reach=$OUT/datasets/reach" \
@@ -1661,7 +1665,10 @@ steps:
         source "$PAI_SCRIPT_DIR/gr00t_fetch.sh"
         gr00t_fetch_code train_gr00t "$OUT" curate_fetch_code '{{Task.File.Gr00tCommit}}'
         LIST="$(mktemp "${TMPDIR:-/tmp}/train_gr00t_datasets.XXXXXX")"
-        printf '%s\n' "$PAI_OUTPUT_DIR/augment/dataset" "$PAI_OUTPUT_DIR/recovery/dataset" > "$LIST"
+        printf '%s\n' "$PAI_OUTPUT_DIR/augment/dataset" > "$LIST"
+        if [ $(({{Param.recovery_DartReachPerSource}} + {{Param.recovery_DartCarryPerSource}})) -gt 0 ]; then
+          printf '%s\n' "$PAI_OUTPUT_DIR/recovery/dataset" >> "$LIST"
+        fi
         echo "[train_gr00t] datasets:"; sed 's/^/  /' "$LIST"
         bash "$PAI_SCRIPT_DIR/run_step.sh" --workload train_gr00t --phase curate --output-dir "$OUT" \
           --timeout {{Param.train_StepTimeoutSeconds}} \
