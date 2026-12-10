@@ -46,7 +46,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    # EGL = GPU-accelerated headless render (GPU fleet). Use osmesa for CPU.
+    # EGL renders headless on a GPU, and falls back to Mesa's llvmpipe on CPU-only hosts.
     os.environ.setdefault("MUJOCO_GL", "egl")
     import imageio.v3 as iio
     import numpy as np
