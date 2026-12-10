@@ -493,20 +493,34 @@ def versions():
     return v
 
 
-if __name__ == "__main__":
-    # Kit keeps non-daemon threads alive and simulation_app.close() does not return, so flush and os._exit() with main()'s code.
-    _code = 1
+def run_and_exit(main):
+    """Run main() and end the process with its exit code.
+
+    Kit keeps non-daemon threads alive and simulation_app.close() does not return, so this flushes and calls
+    os._exit(). SystemExit keeps its code; any other exception prints a traceback and exits 1.
+    """
     try:
-        _code = main() or 0
-    except BaseException:  # noqa: BLE001
+        code = main() or 0
+    except SystemExit as e:
+        if e.code is None or isinstance(e.code, int):
+            code = e.code or 0
+        else:
+            print(e.code, file=sys.stderr)
+            code = 1
+    except KeyboardInterrupt:
+        code = 130
+    except Exception:  # noqa: BLE001  (report anything, then still exit: Kit would otherwise hang)
         import traceback
 
         traceback.print_exc()
-        _code = 1
-    finally:
+        code = 1
+    for stream in (sys.stdout, sys.stderr):
         try:
-            sys.stdout.flush()
-            sys.stderr.flush()
-        except BaseException:  # noqa: BLE001
+            stream.flush()
+        except (OSError, ValueError):
             pass
-        os._exit(_code)
+    os._exit(code)
+
+
+if __name__ == "__main__":
+    run_and_exit(main)

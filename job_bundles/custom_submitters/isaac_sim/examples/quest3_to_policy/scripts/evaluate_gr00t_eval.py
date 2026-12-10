@@ -569,18 +569,4 @@ def main():
 
 
 if __name__ == "__main__":
-    _code = 1
-    try:
-        _code = main() or 0
-    except BaseException:  # noqa: BLE001
-        import traceback
-
-        traceback.print_exc()
-        _code = 1
-    finally:
-        try:
-            sys.stdout.flush()
-            sys.stderr.flush()
-        except BaseException:  # noqa: BLE001
-            pass
-        os._exit(_code)
+    R.run_and_exit(main)
