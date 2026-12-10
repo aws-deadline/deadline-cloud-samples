@@ -518,7 +518,7 @@ def run_and_exit(main):
         try:
             stream.flush()
         except (OSError, ValueError):
-            pass
+            pass  # a closed or broken stream must not stop os._exit()
     os._exit(code)
 
 
