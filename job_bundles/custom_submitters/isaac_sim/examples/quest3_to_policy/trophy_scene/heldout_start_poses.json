@@ -1,0 +1,32 @@
+{
+  "note": "Held-out cube start poses for the GR00T evaluation; not used for training. Frame: the trophy base, x/y in mm, yaw in degrees about +z (the cube is symmetric every 90 deg). Only poses the retarget planner can reach are listed.",
+  "poses": [
+    {"id": 2, "x_mm": -82.894, "y_mm": 12.994, "yaw_deg": -5.482, "mode": "near", "near_spot": "1", "planner_feasible": true},
+    {"id": 3, "x_mm": -95.167, "y_mm": -22.821, "yaw_deg": 15.89, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 4, "x_mm": 77.427, "y_mm": -55.327, "yaw_deg": -9.933, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 9, "x_mm": -84.157, "y_mm": 9.204, "yaw_deg": 19.796, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 10, "x_mm": -90.428, "y_mm": -33.672, "yaw_deg": 30.335, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 12, "x_mm": -57.621, "y_mm": -79.131, "yaw_deg": 31.4, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 13, "x_mm": 87.241, "y_mm": -4.586, "yaw_deg": 10.605, "mode": "near", "near_spot": "2", "planner_feasible": true},
+    {"id": 14, "x_mm": -77.329, "y_mm": -47.562, "yaw_deg": 13.832, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 15, "x_mm": 97.154, "y_mm": -8.294, "yaw_deg": -37.977, "mode": "near", "near_spot": "2", "planner_feasible": true},
+    {"id": 17, "x_mm": -69.987, "y_mm": -62.777, "yaw_deg": 9.067, "mode": "near", "near_spot": "3", "planner_feasible": true},
+    {"id": 18, "x_mm": -62.192, "y_mm": -74.795, "yaw_deg": 17.237, "mode": "near", "near_spot": "3", "planner_feasible": true},
+    {"id": 20, "x_mm": -68.495, "y_mm": -71.805, "yaw_deg": 28.502, "mode": "near", "near_spot": "3", "planner_feasible": true},
+    {"id": 21, "x_mm": -57.286, "y_mm": -70.33, "yaw_deg": -6.743, "mode": "near", "near_spot": "3", "planner_feasible": true},
+    {"id": 22, "x_mm": 71.437, "y_mm": -52.849, "yaw_deg": 12.953, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 24, "x_mm": 73.159, "y_mm": -80.973, "yaw_deg": 28.46, "mode": "near", "near_spot": "4", "planner_feasible": true},
+    {"id": 25, "x_mm": 63.263, "y_mm": -58.483, "yaw_deg": 32.261, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 26, "x_mm": -43.232, "y_mm": 84.79, "yaw_deg": -10.459, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 27, "x_mm": 78.97, "y_mm": -47.534, "yaw_deg": 9.791, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 28, "x_mm": 58.385, "y_mm": -80.155, "yaw_deg": -35.937, "mode": "near", "near_spot": "4", "planner_feasible": true},
+    {"id": 29, "x_mm": 53.902, "y_mm": -67.795, "yaw_deg": 3.065, "mode": "near", "near_spot": "4", "planner_feasible": true},
+    {"id": 30, "x_mm": 74.464, "y_mm": -67.06, "yaw_deg": 8.968, "mode": "near", "near_spot": "4", "planner_feasible": true},
+    {"id": 31, "x_mm": 78.338, "y_mm": 54.341, "yaw_deg": -17.626, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 36, "x_mm": -79.255, "y_mm": -52.641, "yaw_deg": -37.123, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 38, "x_mm": -54.726, "y_mm": -81.525, "yaw_deg": 15.776, "mode": "sheet", "near_spot": null, "planner_feasible": true},
+    {"id": 45, "x_mm": 75.865, "y_mm": 64.39, "yaw_deg": 12.695, "mode": "near", "near_spot": "6", "planner_feasible": true},
+    {"id": 46, "x_mm": 57.773, "y_mm": 79.441, "yaw_deg": 26.162, "mode": "near", "near_spot": "6", "planner_feasible": true},
+    {"id": 47, "x_mm": 58.724, "y_mm": -60.094, "yaw_deg": -38.723, "mode": "sheet", "near_spot": null, "planner_feasible": true}
+  ]
+}

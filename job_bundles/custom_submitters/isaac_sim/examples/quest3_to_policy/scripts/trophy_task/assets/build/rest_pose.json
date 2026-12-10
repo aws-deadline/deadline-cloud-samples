@@ -1,0 +1,39 @@
+{
+  "units": "meters",
+  "base_frame": "origin at bottom center of hex base, Z up, X toward a corner (hex corners at +-X)",
+  "cube_edge_m": 0.046,
+  "cube_center_in_base_m": [
+    0.0,
+    0.0,
+    0.06473
+  ],
+  "cube_quat_wxyz_in_base": [
+    0.88073,
+    -0.280729,
+    -0.36407,
+    0.113835
+  ],
+  "cube_lowest_corner_z_m": 0.0249,
+  "base_height_m": 0.04,
+  "socket_depth_m": 0.0151,
+  "base_extents_m": [
+    0.1,
+    0.0866,
+    0.04
+  ],
+  "base_volume_cm3": 196.74,
+  "cube_volume_cm3": 74.16,
+  "collision_hulls": [
+    "base_socket_hull_00.stl",
+    "base_socket_hull_01.stl",
+    "base_socket_hull_02.stl",
+    "base_socket_hull_03.stl",
+    "base_socket_hull_04.stl",
+    "base_socket_hull_05.stl",
+    "base_socket_hull_06.stl",
+    "base_socket_hull_07.stl",
+    "base_socket_hull_08.stl",
+    "base_socket_hull_09.stl",
+    "base_socket_hull_10.stl"
+  ]
+}

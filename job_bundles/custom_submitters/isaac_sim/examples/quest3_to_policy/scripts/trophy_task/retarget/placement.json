@@ -1,0 +1,35 @@
+{
+  "note": "Base (sheet origin) on the Isaac-PickPlace-GR1T2 packing table; sheet axes = world axes, so the robot faces the trophy as the person did (up to base_yaw_deg). T_robot_base = inv(T_world_robot) @ T_world_base, robot root at (0, 0, 0.93) yaw +90 deg.",
+  "base_xy_world": [
+    0.25,
+    0.34
+  ],
+  "base_yaw_deg": 15.0,
+  "table_top_z_world": 0.994,
+  "T_robot_base": [
+    [
+      0.2588190451025208,
+      0.9659258262890684,
+      0.0,
+      0.3400000000000001
+    ],
+    [
+      -0.9659258262890684,
+      0.2588190451025208,
+      0.0,
+      -0.25000000000000006
+    ],
+    [
+      0.0,
+      0.0,
+      1.0000000000000002,
+      0.06399999999999995
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ]
+}

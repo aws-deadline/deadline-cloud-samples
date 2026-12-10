@@ -23,8 +23,8 @@ The app (`deadline-physical-ai gui`) runs on its own on Windows, Linux and macOS
 Isaac Sim. The Isaac Sim extension, `isaacsim.deadline.submitter`, adds
 **Tools > Deadline Cloud > Open Deadline Cloud**, which opens the same app connected to Isaac
 Sim. The pip package `deadline-cloud-for-isaac-sim` contains both, and the
-`deadline-physical-ai` CLI. This sample includes one example job
-bundle but not scenes, models or NVIDIA software. For other jobs you bring your own bundles (see
+`deadline-physical-ai` CLI. This sample includes example job
+bundles but not models or NVIDIA software. For other jobs you bring your own bundles (see
 [Authoring job bundles for the submitter](#authoring-job-bundles-for-the-submitter)).
 
 ## Requirements
@@ -214,6 +214,7 @@ folders to use them:
 | Bundle | What it does |
 |---|---|
 | [`quest3_hand_ingest`](examples/quest3_hand_ingest/) | Meta Quest 3 head and hand tracking recordings into a LeRobot v3.0 dataset with a tracking-quality report. CPU only. Includes sample sessions for a run without a headset. |
+| [`quest3_to_policy`](examples/quest3_to_policy/) | Quest 3 takes to an NVIDIA Isaac GR00T N1.7 humanoid policy evaluated in Isaac Sim 6.2: retargeting, Isaac Lab 3.0 data generation, fine-tuning and a report, in one job on GPU workers. Runs on synthetic takes by default. |
 
 ### Where bundles are found
 

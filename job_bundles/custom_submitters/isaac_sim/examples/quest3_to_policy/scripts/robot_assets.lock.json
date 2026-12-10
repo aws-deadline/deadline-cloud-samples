@@ -1,0 +1,69 @@
+{
+  "description": "Public sources for the Fourier GR1T2 robot files the retarget steps need. robot_assets.py downloads each file, checks its SHA-256, and derives the arm-IK URDF from the robot USD.",
+  "downloads": [
+    {
+      "dest": "_src/GR1T2_fourier_hand_6dof/GR1T2_fourier_hand_6dof.usd",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/GR1T2_fourier_hand_6dof.usd",
+      "sha256": "e413c8bdca309105aef8c6ed5ba095186fe385720f7d12c58ce18dd14db95d46",
+      "license": "NVIDIA Isaac Sim asset (Isaac Sim license terms); robot model by Fourier Intelligence"
+    },
+    {
+      "dest": "_src/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_base.usd",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_base.usd",
+      "sha256": "a05b0d770fc774de5642c00e6f179d1eec2b05e02889cc7a93aed3970b4be6ac",
+      "license": "NVIDIA Isaac Sim asset (Isaac Sim license terms); robot model by Fourier Intelligence"
+    },
+    {
+      "dest": "_src/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_physics.usd",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_physics.usd",
+      "sha256": "909894aed6425af17e1012c783d985c41cdda90bcd46623d8e3b21b17a50aebd",
+      "license": "NVIDIA Isaac Sim asset (Isaac Sim license terms); robot model by Fourier Intelligence"
+    },
+    {
+      "dest": "_src/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_robot_schema.usd",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_robot_schema.usd",
+      "sha256": "b3656062a4785fb3175d4b8e1a7e83fda341817be584ef6bcfc500a14889159a",
+      "license": "NVIDIA Isaac Sim asset (Isaac Sim license terms); robot model by Fourier Intelligence"
+    },
+    {
+      "dest": "_src/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_sensor.usd",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/FourierIntelligence/GR-1/GR1T2_fourier_hand_6dof/configuration/GR1T2_fourier_hand_6dof_sensor.usd",
+      "sha256": "5ab1b73b3c7653d8ffb994107fa4bc19a64d1e6a02433d751c9299e925ec2e1b",
+      "license": "NVIDIA Isaac Sim asset (Isaac Sim license terms); robot model by Fourier Intelligence"
+    },
+    {
+      "dest": "retarget/assets/nvidia/IsaacLab/Mimic/GR1T2_assets/GR1_T2_left_hand.urdf",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/IsaacLab/Mimic/GR1T2_assets/GR1_T2_left_hand.urdf",
+      "sha256": "970ecbd2b38f5231a628cf2bbedfde9e374cf951c6b2de6b6b1fa710f51beac9",
+      "license": "BSD-3-Clause (Isaac Lab Project Developers, file header)"
+    },
+    {
+      "dest": "retarget/assets/nvidia/IsaacLab/Mimic/GR1T2_assets/GR1_T2_right_hand.urdf",
+      "url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/IsaacLab/Mimic/GR1T2_assets/GR1_T2_right_hand.urdf",
+      "sha256": "d34a9133e9da0122e80e0ea0e22dc9841a9794ffaa78177c6704bcc4d67cee95",
+      "license": "BSD-3-Clause (Isaac Lab Project Developers, file header)"
+    },
+    {
+      "dest": "retarget/_ref/isaaclab-v2.3.2/isaaclab/isaaclab/devices/openxr/retargeters/humanoid/fourier/data/configs/dex-retargeting/fourier_hand_left_dexpilot.yml",
+      "url": "https://raw.githubusercontent.com/isaac-sim/IsaacLab/37ddf626871758333d6ed89cf64ad702aef127d0/source/isaaclab/isaaclab/devices/openxr/retargeters/humanoid/fourier/data/configs/dex-retargeting/fourier_hand_left_dexpilot.yml",
+      "sha256": "90238c719a6fd47af70564cf0d9f4c61164c125ad12cab6a83e14ed9ef8e245f",
+      "license": "BSD-3-Clause (Isaac Lab v2.3.2, commit 37ddf62)"
+    },
+    {
+      "dest": "retarget/_ref/isaaclab-v2.3.2/isaaclab/isaaclab/devices/openxr/retargeters/humanoid/fourier/data/configs/dex-retargeting/fourier_hand_right_dexpilot.yml",
+      "url": "https://raw.githubusercontent.com/isaac-sim/IsaacLab/37ddf626871758333d6ed89cf64ad702aef127d0/source/isaaclab/isaaclab/devices/openxr/retargeters/humanoid/fourier/data/configs/dex-retargeting/fourier_hand_right_dexpilot.yml",
+      "sha256": "07092b251d2fe274c614c2f09b4e02eaf354ef3efb2a1d4df3f853d5a2419495",
+      "license": "BSD-3-Clause (Isaac Lab v2.3.2, commit 37ddf62)"
+    }
+  ],
+  "converter": {
+    "pip": ["usd-core==25.11 --hash=sha256:c05c05150f6c4598e0738677f0b7c8f82ff9fc492d040ed78147eb1ad5ce8545 --hash=sha256:bbf89d0671e0773b957a5a3a3e0178e13d4318d46fd8201fcf1d87e3d5501556"],
+    "license": "usd-core: Tomorrow Open Source Technology License 1.0 (Pixar OpenUSD)"
+  },
+  "derived": {
+    "urdf": "retarget/assets/gr1t2/GR1T2_fourier_hand_6dof.urdf",
+    "urdf_sha256": "371c66eb7300d1a6d36dd39f6272a374b8e6895ba548c6c6830e5e262dfaa77f",
+    "meshes_digest": "7acfcc84209fbbb10227f808398719ba01128dcc8db32b6feff9645d63f3055e",
+    "note": "Reference digests from usd-core 25.11, trimesh 4.11.1 and numpy 2.5. A different numpy or trimesh can change float formatting, so a mismatch is a warning; the converter's joint-frame check against the USD is the hard check."
+  }
+}
