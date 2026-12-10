@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """train_gr00t step 2 (Fine-tune): fine-tune a GR00T N1.7 base model (default nvidia/GR00T-N1.7-3B @ 2fc962b,
 downloaded by gr00t_fetch.py) on Curate's merged dataset mixture on ONE GPU, then export a compact checkpoint (with checkpoint.json)
-and train_summary.json, and publish the training metrics through the step harness (PAI_METRICS_FILE -> EMF).
-
-Ported from a standalone fine-tune script (identical training; deltas for this workload:
---base-model-id/--base-revision instead of constants, checkpoint.json, harness metrics, a generic LICENSE-NOTE).
+and train_summary.json (with the final training metrics).
 
 Same pipeline as Isaac-GR00T 1b4a642's gr00t/experiment/launch_finetune.py (identical config construction, its
 ``experiment.run``, Gr00tTrainer, data pipeline and augmentations), with these deliberate deltas, all recorded in
 train_summary.json:
 
-  * offline: train_gr00t_offline.install() (no Hub; backbone built config-only, every weight from the GR00T checkpoint);
+  * offline: gr00t_offline.install() (no Hub; backbone built config-only, every weight from the GR00T checkpoint);
   * memory, so it fits a 24 GB A10G / L4 (the fleet can also hand out a 48 GB L40S; same settings):
       - frozen VLM backbone (tune_llm = tune_visual = False, the launch_finetune default) held in bf16
         (load_bf16=True; launch_finetune keeps it fp32): 3.7 GB instead of 7.3 GB;
@@ -23,9 +21,7 @@ train_summary.json:
         only wrap the frozen Qwen3-VL in checkpointing for nothing. Peak memory is measured and reported instead;
   * no full-model checkpoints during training (10 GB each): the trained action head is exported every
     --export-every steps and at the end as a bf16 DELTA checkpoint (action_head.safetensors + processor +
-    config), loaded on top of the base weights (train_gr00t_offline.load_model);
-  * --random-init: build the same architecture from the checkpoint's config.json with random weights (no weight
-    read) for a memory/throughput dry run.
+    config), loaded on top of the base weights (gr00t_offline.load_model).
 """
 
 from __future__ import annotations
@@ -69,25 +65,18 @@ def parse_args():
     p.add_argument("--learning-rate", type=float, default=1e-4)
     p.add_argument("--optim", default="paged_adamw_8bit")
     p.add_argument("--tune-vlln", default="true", choices=["true", "false"])
-    p.add_argument("--tune-diffusion", default="true", choices=["true", "false"])
-    p.add_argument("--backbone-bf16", default="true", choices=["true", "false"])
     p.add_argument("--export-every", type=int, default=5000)
     p.add_argument("--dataloader-workers", type=int, default=4)
     p.add_argument("--tune-visual", default="false", choices=["true", "false"],
                    help="Also fine-tune the VLM's vision tower (Qwen3-VL visual incl. its merger), fp32 master weights.")
     p.add_argument("--tune-top-llm-layers", type=int, default=0,
                    help="Also fine-tune the top N LLM layers of the (truncated) language model.")
-    p.add_argument("--probe-steps", type=int, default=0,
-                   help="Memory probe: train this many steps, write <output-dir>/probe.json (peak memory), export "
-                        "nothing. The bundle uses it to pick the largest tuning set that fits the GPU.")
     p.add_argument("--state-dropout", type=float, default=0.2, help="config.model.state_dropout_prob")
     p.add_argument("--absolute-actions", action="store_true",
                    help="config.model.use_relative_action = False: arm/hand actions ABSOLUTE instead of state + delta "
                         "(the processor saves the flag, so inference decodes the same way).")
     p.add_argument("--no-augment", action="store_true",
                    help="Training images get the eval transform (no random crop / augmentation).")
-    p.add_argument("--random-init", action="store_true")
-    p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
 
 
@@ -95,7 +84,6 @@ def parse_args():
 
 def patch_pipeline(args):
     import torch
-    from transformers import AutoConfig
 
     import gr00t.model.gr00t_n1d7.setup as setup_mod
 
@@ -112,21 +100,6 @@ def patch_pipeline(args):
                 log("no-augment: training images use the eval image transform")
 
         cls.__init__ = _init
-    from gr00t.model.gr00t_n1d7.gr00t_n1d7 import Gr00tN1d7
-
-    if args.random_init:
-        class _RandomInit:
-            @staticmethod
-            def from_pretrained(path, *a, transformers_loading_kwargs=None, output_loading_info=False, **kw):
-                cfg = AutoConfig.from_pretrained(path, local_files_only=True)
-                for k, v in kw.items():
-                    if hasattr(cfg, k) and k not in ("local_files_only", "trust_remote_code", "revision"):
-                        setattr(cfg, k, v)
-                log("RANDOM INIT: architecture from config.json, no weights read")
-                m = Gr00tN1d7(cfg, transformers_loading_kwargs=transformers_loading_kwargs or {})
-                return (m, {"missing_keys": [], "unexpected_keys": [], "mismatched_keys": []}) \
-                    if output_loading_info else m
-        setup_mod.AutoModel = _RandomInit
 
     real_create = setup_mod.Gr00tN1d7Pipeline._create_model
 
@@ -149,8 +122,7 @@ def patch_pipeline(args):
             raise RuntimeError("backbone tuning requested but no backbone parameter matched; names: "
                                f"{[n for n, _ in bb.named_parameters()][:8]}")
         STATE["backbone_trainable"] = trainable_bb
-        if args.backbone_bf16 == "true":
-            bb.to(torch.bfloat16)
+        bb.to(torch.bfloat16)
         for p in list(model.action_head.parameters()) + [q for q in bb.parameters() if q.requires_grad]:
             if p.requires_grad and p.dtype != torch.float32:
                 p.data = p.data.float()
@@ -244,19 +216,6 @@ def make_callback(args):
                                      reserved_gib=round(torch.cuda.max_memory_reserved() / 2 ** 30, 2),
                                      at_step=state.global_step)
                 log(f"step {state.global_step}: peak memory {STATE['peak']}")
-            if args.probe_steps and state.global_step >= args.probe_steps:
-                pk = dict(allocated_gib=round(torch.cuda.max_memory_allocated() / 2 ** 30, 2),
-                          reserved_gib=round(torch.cuda.max_memory_reserved() / 2 ** 30, 2),
-                          total_gib=STATE["gpu"].get("total_memory_gib") if STATE["gpu"] else None,
-                          steps=state.global_step, tune_visual=args.tune_visual,
-                          tune_top_llm_layers=args.tune_top_llm_layers,
-                          sec_per_step=round((STATE["step_times"][-1] - STATE["step_times"][2]) /
-                                             max(1, len(STATE["step_times"]) - 3), 3),
-                          trainable=STATE["params"]["trainable"] if STATE["params"] else None)
-                Path(os.path.join(args.output_dir, "probe.json")).write_text(json.dumps(pk, indent=1), encoding="utf-8")
-                log(f"probe: {pk}")
-                control.should_training_stop = True
-                return
             if args.export_every and state.global_step % args.export_every == 0 \
                     and state.global_step < args.max_steps:
                 export(args, state.global_step, final=False)
@@ -295,7 +254,7 @@ Work and its derivatives is limited to **non-commercial purposes (research or ev
   tokenizer files only); backbone weights are the base model's, frozen unless BASE_WEIGHTS.json lists a backbone delta.
 - Contents: `action_head.safetensors` (bf16) and, when backbone layers were tuned, `backbone_delta.safetensors`
   (bf16, tensors named relative to model.backbone). Load them on top of the base weights with
-  `train_gr00t_offline.load_model(<this dir>, <base dir>)`. See BASE_WEIGHTS.json and checkpoint.json.
+  `gr00t_offline.load_model(<this dir>, <base dir>)`. See BASE_WEIGHTS.json and checkpoint.json.
 
 Fine-tuned {date} by the Deadline Cloud train_gr00t workload.
 """
@@ -308,9 +267,9 @@ LICENSE_DETAIL = {
 
 
 def stream_safetensors(state_dict, path, metadata):
-    """Write a bf16 safetensors file tensor by tensor (same format as safetensors.torch.save_file). From an earlier
-    bundle: save_file needs the whole state dict on the CPU plus a second copy, which ran a 32 GB g6 worker out
-    of host RAM at an export."""
+    """Write a bf16 safetensors file tensor by tensor (same format as safetensors.torch.save_file).
+    save_file needs the whole state dict on the CPU plus a second copy, which can run a 32 GB worker out of host
+    RAM at an export."""
     import gc
     import struct
 
@@ -434,18 +393,17 @@ def write_summary(args, status, steps, error=None):
         wall_time_s=round(time.time() - STATE["t0"], 1) if STATE["t0"] else None,
         sec_per_step=round(sec_per_step, 4) if sec_per_step else None,
         gpu=STATE["gpu"], peak_memory=STATE["peak"], params=STATE["params"],
-        precision=dict(autocast="bf16", backbone=("bf16 frozen" if args.backbone_bf16 == "true" else "fp32 frozen") +
+        precision=dict(autocast="bf16", backbone="bf16 frozen" +
                        ("; tuned backbone tensors fp32" if STATE.get("backbone_trainable") else ""),
                        action_head="fp32 master weights", tf32=True),
         optimizer=args.optim, learning_rate=args.learning_rate, lr_schedule="cosine, warmup 5%",
-        tuned=dict(llm=False, visual=args.tune_visual == "true", top_llm_layers=args.tune_top_llm_layers, projector=True, diffusion=args.tune_diffusion == "true",
+        tuned=dict(llm=False, visual=args.tune_visual == "true", top_llm_layers=args.tune_top_llm_layers, projector=True, diffusion=True,
                    vlln=args.tune_vlln == "true"),
-        gradient_checkpointing=False, random_init=bool(args.random_init),
+        gradient_checkpointing=False,
         state_dropout=args.state_dropout, augment=not args.no_augment,
         embodiment_tag=EMBODIMENT_TAG, base_model=dict(repo=args.base_model_id, revision=args.base_revision),
         dataset=ds, checkpoint="checkpoint" if os.path.isdir(os.path.join(args.output_dir, "checkpoint")) else None,
         hf_hub_offline=os.environ.get("HF_HUB_OFFLINE"), error=error, metrics=STATE.get("metrics"),
-        warnings=(["RANDOM INIT dry run: loss and checkpoint are meaningless"] if args.random_init else []),
     )
     p = os.path.join(args.output_dir, "train_summary.json")
     old = {}
@@ -463,9 +421,8 @@ def write_summary(args, status, steps, error=None):
 # ------------------------------------------------------------------ metrics --
 
 def publish_metrics(args, steps):
-    """Final training metrics: STATE["metrics"] (train_summary.json) and PAI_METRICS_FILE, which the step harness
-    (run_step.sh) adds to its EMF record (namespace DeadlineCloud/Workloads). One line per name: the harness emits
-    one record per phase. The full curve is in train_log.jsonl."""
+    """Final training metrics into STATE["metrics"] (train_summary.json) and the log. The full curve is in
+    train_log.jsonl."""
     last = STATE["log"][-1] if STATE["log"] else {}
     st = STATE["step_times"]
     sps = None
@@ -486,11 +443,7 @@ def publish_metrics(args, steps):
              HostMemoryPeakGiB=(host_peak_gib(), "Gigabytes"),
              TrainProcessRssPeakGiB=(process_rss_peak_gib(), "Gigabytes"))
     STATE["metrics"] = {k: v for k, (v, _u) in m.items()}
-    path = os.environ.get("PAI_METRICS_FILE")
     lines = [f"{k} {v} {u}" for k, (v, u) in m.items() if isinstance(v, (int, float)) and not math.isnan(v)]
-    if path:
-        with open(path, "a") as fh:
-            fh.write("\n".join(lines) + "\n")
     log("metrics: " + ", ".join(lines))
 
 
@@ -509,7 +462,7 @@ def build_config(args):
     config.model.tune_visual = args.tune_visual == "true"
     config.model.tune_top_llm_layers = args.tune_top_llm_layers
     config.model.tune_projector = True
-    config.model.tune_diffusion_model = args.tune_diffusion == "true"
+    config.model.tune_diffusion_model = True
     config.model.tune_vlln = args.tune_vlln == "true"
     config.model.state_dropout_prob = args.state_dropout
     config.model.strict_vl_padding_mask = None
@@ -517,9 +470,9 @@ def build_config(args):
     config.model.color_jitter_params = None
     config.model.use_percentiles = True
     config.model.extra_augmentation_config = None
-    config.model.load_bf16 = args.backbone_bf16 == "true"     # launch_finetune: False
+    config.model.load_bf16 = True                              # launch_finetune: False
     config.model.reproject_vision = False
-    config.model.model_name = "nvidia/Cosmos-Reason2-2B"      # remapped offline by train_gr00t_offline
+    config.model.model_name = "nvidia/Cosmos-Reason2-2B"      # remapped offline by gr00t_offline
     config.model.backbone_trainable_params_fp32 = True
     config.model.use_relative_action = not args.absolute_actions
     config.training.experiment_name = None
@@ -541,7 +494,7 @@ def build_config(args):
     config.data.shard_size = 2 ** 10
     config.data.episode_sampling_rate = 0.1
     config.data.num_shards_per_epoch = int(1e5)
-    config.data.seed = args.seed
+    config.data.seed = 42
     config.training.save_only_model = True
     config.training.resume_from_checkpoint = False
     config.training.skip_weight_loading = False
@@ -554,7 +507,7 @@ def check_base(args):
     if not os.path.isfile(cfg):
         raise SystemExit(f"ERROR: {args.base_model} has no config.json (expected a GR00T N1.7 checkpoint dir)")
     model_type = json.loads(Path(cfg).read_text(encoding="utf-8")).get("model_type")
-    if model_type != "Gr00tN1d7" and not args.random_init:
+    if model_type != "Gr00tN1d7":
         raise SystemExit(f"ERROR: {args.base_model} is model_type {model_type!r}, expected Gr00tN1d7")
     pj = os.path.join(os.path.dirname(os.path.abspath(args.base_model)), "PROVENANCE.json")
     if os.path.isfile(pj):
@@ -579,9 +532,9 @@ def main():
     open(os.path.join(args.output_dir, "train_log.jsonl"), "w").close()
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-    import train_gr00t_offline
+    import gr00t_offline
 
-    train_gr00t_offline.install()
+    gr00t_offline.install()
     exp_mod = patch_pipeline(args)
     import transformers
 
@@ -604,13 +557,10 @@ def main():
         raise
     finally:
         steps = STATE["log"][-1]["step"] if STATE["log"] else 0
-        if args.probe_steps:
-            status = "probe"
-        elif STATE["model"] is not None and status == "succeeded":
+        if STATE["model"] is not None and status == "succeeded":
             export(args, args.max_steps, final=True)
             steps = args.max_steps
-        if not args.probe_steps:
-            publish_metrics(args, steps)
+        publish_metrics(args, steps)
         write_summary(args, status, steps, err)
         log(f"train_summary.json: {status}, {steps} steps")
     return 0

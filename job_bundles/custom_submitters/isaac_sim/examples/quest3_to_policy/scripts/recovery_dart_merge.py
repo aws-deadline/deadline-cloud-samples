@@ -75,10 +75,6 @@ def main():
         return 4
     summ = dict(repo_id=a.repo_id, root=out, episodes=len(episodes), frames=int(info["total_frames"]), kinds=counts)
     write_json(a.summary, summ)
-    with open(os.environ.get("PAI_METRICS_FILE", os.devnull), "a") as f:
-        f.write(f"Episodes {len(episodes)} Count\n")
-        for kind, c in counts.items():
-            f.write(f"Episodes_{kind} {c['episodes']} Count\n")
     print(f"[merge] {json.dumps(summ)}")
     return 0
 

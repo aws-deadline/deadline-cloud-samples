@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-"""augment_mimicgen helpers (stdlib only, no Kit). Ported from the trophy job's aug_tool.py, select_variant.py and
-an earlier aggregate_replay.py.
+"""augment_mimicgen helpers (stdlib only, no Kit), called from the augment_mimicgen steps.
 
   clip CLIPS_TXT INDEX NUMCLIPS          print line INDEX of clips.txt (exit 2 on a short file or a bad name)
   variants REPLAY_CLIP_DIR               the clip's seated release variants, comma-separated (empty if none)
@@ -11,9 +10,6 @@ an earlier aggregate_replay.py.
                                          record every variant's result in its verify.json
   mark-skipped --output-dir D --clip C --reason-file F
                                          verify.json for a clip that is not replayed (unusable demo, no plan)
-  resume-batch BATCH_FILE OUT_DIR NEW_BATCH
-                                         a batch without the entries already verified in OUT_DIR, and without
-                                         later profiles of a sample that already seated (in-task GPU-crash retry)
 """
 
 import argparse
@@ -77,7 +73,7 @@ def summary(aug_dir, clip_name):
                  plan_wall_s=smp["plan_wall_s"])
     rdir = os.path.join(aug_dir, "replay")
     if os.path.isdir(rdir):
-        # Count from the per-entry verify.json files: a resumed batch rewrites batch_summary.json.
+        # Count from the per-entry verify.json files.
         seated_samples, n = set(), 0
         for e in sorted(os.listdir(rdir)):
             vj = os.path.join(rdir, e, "verify.json")
@@ -133,26 +129,6 @@ def mark_skipped(out_dir, clip_name, reason_file):
     return 0
 
 
-def resume_batch(batch_file, out_dir, new_batch):
-    with open(batch_file) as f:
-        entries = [ln.strip() for ln in f if ln.strip()]
-    done, seated = set(), set()
-    for e in entries:
-        name = os.path.basename(os.path.normpath(e))
-        vj = os.path.join(out_dir, name, "verify.json")
-        if os.path.isfile(vj):
-            done.add(name)
-            r = read_json(vj)
-            if r.get("seated") and r.get("seated_stays"):
-                seated.add(name.rsplit("__", 1)[0])
-    left = [e for e in entries if os.path.basename(os.path.normpath(e)) not in done
-            and os.path.basename(os.path.normpath(e)).rsplit("__", 1)[0] not in seated]
-    with open(new_batch, "w") as f:
-        f.write("".join(e + "\n" for e in left))
-    print(f"[resume] {len(done)} of {len(entries)} entries already verified; {len(left)} left")
-    return 0
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -173,10 +149,6 @@ def main(argv=None):
     p.add_argument("--output-dir", required=True)
     p.add_argument("--clip", required=True)
     p.add_argument("--reason-file", default="")
-    p = sub.add_parser("resume-batch")
-    p.add_argument("batch_file")
-    p.add_argument("out_dir")
-    p.add_argument("new_batch")
     a = ap.parse_args(argv)
     if a.cmd == "clip":
         return clip(a.clips_txt, a.index, a.num)
@@ -187,9 +159,7 @@ def main(argv=None):
         return summary(a.aug_dir, a.clip)
     if a.cmd == "select-variant":
         return select_variant(a.variants_dir, a.order, a.dest)
-    if a.cmd == "mark-skipped":
-        return mark_skipped(a.output_dir, a.clip, a.reason_file)
-    return resume_batch(a.batch_file, a.out_dir, a.new_batch)
+    return mark_skipped(a.output_dir, a.clip, a.reason_file)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,10 @@ yaml = pytest.importorskip("yaml")
 OMNI_PARAM = "AcceptNvidiaOmniverseLicense"
 GR00T_PARAM = "AcceptNvidiaGr00tModelLicense"
 #: Commands that start Isaac Sim (Omniverse Kit) on the worker.
-KIT_COMMANDS = ("augment_mimicgen_kit.sh", "recovery_dart_kit.sh", "evaluate_gr00t_task.sh")
+KIT_COMMANDS = ("kit_run.sh", "evaluate_gr00t_task.sh")
 #: Commands that download or load the GR00T weights.
-GR00T_COMMANDS = ('gr00t_fetch.py" model', "train_gr00t_train.py", "evaluate_gr00t_task.sh")
+GR00T_COMMANDS = ("gr00t_fetch_model ", "train_gr00t_train.py", "evaluate_gr00t_task.sh")
+GATE = 'bash "$PAI_SCRIPT_DIR/require_license.sh" '
 
 
 @pytest.fixture(scope="module")
@@ -76,63 +77,70 @@ def test_licenses_default_to_not_accepted(template: dict, name: str) -> None:
                     )
 
 
-def test_every_kit_step_is_gated_and_then_accepts_the_eula(template: dict) -> None:
+def _gated_steps(template: dict, commands: tuple[str, ...], which: str) -> list[str]:
+    """Steps that run one of the commands; each must call the gate before the first of them."""
     gated = []
     for name, step in _steps(template).items():
         run = _run_script(step)
-        if not any(c in run for c in KIT_COMMANDS):
-            assert "OMNI_KIT_ACCEPT_EULA" not in run, name
+        uses = [run.index(c) for c in commands if c in run]
+        if not uses:
+            assert GATE + which not in run, name
             continue
-        gate = run.index(f'if [ "{{{{Param.{OMNI_PARAM}}}}}" != true ]; then')
-        export = run.index("export OMNI_KIT_ACCEPT_EULA=YES")
-        first_kit = min(run.index(c) for c in KIT_COMMANDS if c in run)
-        assert gate < export < first_kit, name
+        assert run.index(GATE + which + "\n") < min(uses), name
         gated.append(name)
-    assert sorted(gated) == [
+    return sorted(gated)
+
+
+def test_every_kit_step_is_gated(template: dict) -> None:
+    assert _gated_steps(template, KIT_COMMANDS, "omniverse") == [
         "augment: Generate Synthetic Data",
         "augment: Validate in Simulation",
         "evaluate: Evaluate Policy in Simulation",
         "recovery: Generate Recovery Data",
     ]
+    # The EULA variables come from runtime_env.sh (pai_nvidia_license), never from a step.
+    for name, step in _steps(template).items():
+        assert "OMNI_KIT_ACCEPT_EULA" not in _run_script(step), name
 
 
 def test_every_gr00t_step_is_gated(template: dict) -> None:
-    gated = []
-    for name, step in _steps(template).items():
-        run = _run_script(step)
-        uses = [run.index(c) for c in GR00T_COMMANDS if c in run]
-        if not uses:
-            assert GR00T_PARAM not in run, name
-            continue
-        gate = run.index(f'if [ "{{{{Param.{GR00T_PARAM}}}}}" != true ]; then')
-        assert gate < min(uses), name
-        assert "https://huggingface.co/nvidia/GR00T-N1.7-3B" in run[gate : min(uses)]
-        gated.append(name)
-    assert sorted(gated) == [
+    assert _gated_steps(template, GR00T_COMMANDS, "gr00t") == [
         "evaluate: Evaluate Policy in Simulation",
         "train: Fine-tune Foundation Model",
     ]
 
 
-def _gate(run: str, param: str) -> str:
-    start = run.index(f'if [ "{{{{Param.{param}}}}}" != true ]; then')
-    return run[start : run.index("\nfi\n", start) + 4]
+def test_license_choices_reach_the_gate(template: dict) -> None:
+    env = next(e for e in template["jobEnvironments"] if e["name"] == "NvidiaLicenseChoice")
+    assert env["variables"] == {
+        "PAI_ACCEPT_NVIDIA_OMNIVERSE_LICENSE": f"{{{{Param.{OMNI_PARAM}}}}}",
+        "PAI_ACCEPT_NVIDIA_GR00T_LICENSE": f"{{{{Param.{GR00T_PARAM}}}}}",
+    }
 
 
 @pytest.mark.parametrize(
-    "step", ["augment: Validate in Simulation", "train: Fine-tune Foundation Model"]
+    "which,var,param",
+    [
+        ("omniverse", "PAI_ACCEPT_NVIDIA_OMNIVERSE_LICENSE", OMNI_PARAM),
+        ("gr00t", "PAI_ACCEPT_NVIDIA_GR00T_LICENSE", GR00T_PARAM),
+    ],
 )
 @pytest.mark.parametrize(
-    "value,code", [("false", 1), ("", 1), ("TRUE", 1), ("yes", 1), ("true", 0)]
+    "value,code", [("false", 1), ("", 1), ("TRUE", 1), ("yes", 1), (None, 1), ("true", 0)]
 )
-def test_gates_fail_closed(template: dict, step: str, value: str, code: int) -> None:
-    run = _run_script(_steps(template)[step])
-    param = GR00T_PARAM if step.startswith("train") else OMNI_PARAM
-    script = "set -euo pipefail\n" + _gate(run, param).replace(f"{{{{Param.{param}}}}}", value)
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+def test_gates_fail_closed(which: str, var: str, param: str, value: str | None, code: int) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PAI_ACCEPT_NVIDIA_")}
+    if value is not None:
+        env[var] = value
+    r = subprocess.run(
+        ["bash", str(SCRIPTS / "require_license.sh"), which],
+        capture_output=True, text=True, env=env, check=False,
+    )  # fmt: skip
     assert r.returncode == code, r.stderr
     if code:
         assert f"-p {param}=true" in r.stderr
+        url = "NVIDIA_Omniverse_License_Agreement" if which == "omniverse" else "huggingface.co/nvidia/GR00T"
+        assert url in r.stderr
 
 
 def test_fetch_refuses_the_model_without_the_license(tmp_path: Path) -> None:
@@ -161,7 +169,18 @@ def test_fetch_refuses_the_model_without_the_license(tmp_path: Path) -> None:
 def test_hugging_face_token_environment(
     template: dict, tmp_path: Path, secret: str, token: str
 ) -> None:
-    env_t = next(e for e in template["jobEnvironments"] if e["name"] == "HuggingFaceToken")
+    assert all(e["name"] != "HuggingFaceToken" for e in template["jobEnvironments"])
+    scoped = {
+        name: next(e for e in step.get("stepEnvironments", []) if e["name"] == "HuggingFaceToken")
+        for name, step in _steps(template).items()
+        if any(e["name"] == "HuggingFaceToken" for e in step.get("stepEnvironments", []))
+    }
+    assert sorted(scoped) == [
+        "evaluate: Evaluate Policy in Simulation",
+        "train: Fine-tune Foundation Model",
+    ]
+    env_t = scoped["train: Fine-tune Foundation Model"]
+    assert scoped["evaluate: Evaluate Policy in Simulation"] == env_t
     files = {f["name"]: f["data"] for f in env_t["script"]["embeddedFiles"]}
     assert files["SecretId"] == "{{Param.HuggingFaceTokenSecret}}"
     secret_id = tmp_path / "secret_id"
@@ -185,24 +204,27 @@ def test_hugging_face_token_environment(
         f"openjd_redacted_env: HF_TOKEN={token}"
     ]  # printed once, redacted by the worker
     assert "REDACTED_ENV_VARS" in template["extensions"]
+    # The token stays only for the model download.
+    fetch = (SCRIPTS / "gr00t_fetch.sh").read_text(encoding="utf-8")
+    model = fetch[fetch.index("gr00t_fetch_model() {") :]
+    assert model.index('gr00t_fetch.py" model') < model.index("unset HF_TOKEN") < model.index("WEIGHTS=")
 
 
 def test_quick_run_defaults(template: dict) -> None:
     p = {k: v.get("default") for k, v in _params(template).items()}
     assert p["annotate_SessionsDir"] == ""  # synthetic takes, no setup
-    assert p["annotate_NumClips"] == p["augment_NumClips"] <= 8
+    assert p["NumClips"] <= 8
     assert p["train_MaxSteps"] <= 3000
     assert p["evaluate_NumScenarioShards"] * p["evaluate_NumSeeds"] <= 4
     assert p["augment_AugSamplesPerClip"] <= 4 and p["recovery_DartShards"] <= 4
-    assert {p["augment_RenderAA"], p["recovery_RenderAA"], p["evaluate_RenderAA"]} == {"DLAA"}
+    assert p["Sim_RenderAA"] == "DLAA"
     assert p["Gr00tModelId"] == "nvidia/GR00T-N1.7-3B"
     assert re.fullmatch(r"[0-9a-f]{40}", p["Gr00tModelRevision"])
     assert re.fullmatch(r"[0-9a-f]{40}", p["IsaacGr00tCommit"])
     assert p["HuggingFaceTokenSecret"] == ""
     assert "isaaclab=3.0" in p["CondaPackages"]
     for rel in (
-        p["augment_SceneDir"],
-        p["evaluate_SceneDir"],
+        p["Sim_SceneDir"],
         p["evaluate_StartPosesFile"],
         p["JobScriptDir"],
     ):
@@ -223,15 +245,22 @@ def test_steps_depend_on_every_producer_they_read(template: dict) -> None:
         "/robot_kit": "robot: Prepare Robot Kit",
         "/annotate/dataset": "annotate: Check Data Quality",
         "/augment/dataset": "augment: Assemble Training Dataset",
+        "/recovery/dataset": "recovery: Merge Recovery Dataset",
         "/train/checkpoint": "train: Fine-tune Foundation Model",
         "/evaluate/eval_summary.json": "evaluate: Summarize Evaluation",
     }
+    # Scripts reach OutputDir only through $PAI_OUTPUT_DIR, so the scan below sees every read.
+    text = yaml.safe_dump(template)
+    assert text.count("{{Param.OutputDir}}") == 1  # the JobPaths variable
+    reads = 0
     for name, step in _steps(template).items():
         deps = {d["dependsOn"] for d in step.get("dependencies", [])}
-        for f in step["script"]["embeddedFiles"]:
+        for path in re.findall(r"\$PAI_OUTPUT_DIR(/[^\"$}\s]*)", _run_script(step)):
             for suffix, producer in producers.items():
-                if f["data"].strip() == "{{Param.OutputDir}}" + suffix and producer != name:
+                if (path == suffix or path.startswith(suffix + "/")) and producer != name:
                     assert producer in deps, (name, suffix)
+                    reads += 1
+    assert reads >= 12
 
 
 def test_every_script_uses_strict_bash(template: dict) -> None:
@@ -243,12 +272,11 @@ def test_every_script_uses_strict_bash(template: dict) -> None:
                 assert f["data"].startswith("set -euo pipefail"), env["name"]
 
 
-def test_sample_session_generator_copies_match() -> None:
-    a = EXAMPLES / "quest3_hand_ingest" / "scripts" / "make_sample_sessions.py"
-    b = SCRIPTS / "make_sample_sessions.py"
-    assert (
-        a.read_bytes() == b.read_bytes()
-    ), "keep the two copies of make_sample_sessions.py identical"
+def test_quest_capture_copies_match() -> None:
+    # Each bundle uploads only its own folder, so the session reader is copied, not imported.
+    a = EXAMPLES / "quest3_hand_ingest" / "scripts" / "quest_capture.py"
+    b = SCRIPTS / "quest_capture.py"
+    assert a.read_bytes() == b.read_bytes(), "keep the two copies of quest_capture.py identical"
 
 
 @pytest.fixture(scope="module")
@@ -269,7 +297,7 @@ def annotated(tmp_path_factory: Any) -> Path:
             [sys.executable, str(SCRIPTS / "annotate_quest_phases.py"), "--clips-dir", str(sessions),
              "--index", str(i), "--intrinsics", "", "--scene", "",
              "--annotators", "hands,camera_pose,phases,quality", "--output-dir", str(out), "--hand", "",
-             "--depth-correction", "off", "--grasp-closure-mm", "6", "--release-opening-mm", "6",
+             "--grasp-closure-mm", "6", "--release-opening-mm", "6",
              "--max-out-of-view", "0.3", "--min-tracking-confidence", "0.5",
              "--min-camera-coverage", "0.7", "--min-quality", "0.4"],
             check=True, capture_output=True,

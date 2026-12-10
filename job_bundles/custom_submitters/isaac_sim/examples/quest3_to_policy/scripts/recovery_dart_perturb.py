@@ -1,3 +1,4 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """DART-style perturb-and-recover variants of verified GR1T2 trophy plans.
 
 For each source plan (a gr1t2.npz whose replay seated), write N perturbed copies. Each copy gets 1-3
@@ -19,8 +20,8 @@ The executed targets go to "q" (what the replay applies). The labels go to "q_la
 the action). Each event PAUSES the plan (the nominal target is held at that step) for its M + R steps, so the
 episode grows by about 0.6-1 s per event and every per-step array is re-indexed (dart_src_idx = nominal step).
 
-Usage: python perturb_plans.py --sources FILE (one plan dir per line) --shard I --num-shards N --per-source K \
-           --seed S --urdf URDF --out DART_DIR
+Usage: python recovery_dart_perturb.py --sources FILE (one plan dir per line) --shard I --num-shards N \
+           --per-source K --seed S --urdf URDF --out DART_DIR
 Writes DART_DIR/plans/<entry>/gr1t2.npz, entry = <source>__p<NN>__dart, and DART_DIR/batch_<I>.txt.
 """
 

@@ -1,4 +1,5 @@
-"""MuJoCo model of GR1T2 (built from OUR URDF of NVIDIA's GR1T2 USD, so same kinematics and the same convex
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""MuJoCo model of GR1T2 (built from the URDF retarget_usd_to_urdf.py derives from NVIDIA's GR1T2 USD, so same kinematics and the same convex
 collision hulls PhysX uses) plus the trophy and the packing-table top. ROUGH CHECK ONLY: MuJoCo contact differs
 from PhysX, the drive gains here are hand-tuned (not the USD's), and gravity is off for the robot links as in
 Isaac Lab's GR1T2_CFG (disable_gravity=True).

@@ -1,3 +1,4 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Arm IK for GR1T2 with Pink, configured exactly like Isaac Lab v2.3.2's GR1T2 Pink IK action
 (pickplace_gr1t2_env_cfg.py): FrameTasks on both ``*_hand_pitch_link`` frames, a DampingTask and Isaac Lab's
 NullSpacePostureTask (imported from the installed isaaclab package), the daqp solver, only the 14 arm joints

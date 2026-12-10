@@ -96,40 +96,6 @@ def episode_columns(poses: dict, episode: int, start: int, task_index: int) -> d
     return cols
 
 
-def stats(cols: dict) -> dict:
-    """LeRobot ``stats.json`` entries: min, max, mean, std and count per feature."""
-    out = {}
-    for name, a in cols.items():
-        x = a.astype(np.float64).reshape(len(a), -1)
-        out[name] = {
-            "min": x.min(0).tolist(),
-            "max": x.max(0).tolist(),
-            "mean": x.mean(0).tolist(),
-            "std": x.std(0).tolist(),
-            "count": [len(x)],
-        }
-    return out
-
-
-def _table(cols: dict, feats: dict):
-    import pyarrow as pa
-
-    arrays, fields = [], []
-    for name, a in cols.items():
-        dtype = {"float32": pa.float32(), "int64": pa.int64(), "bool": pa.bool_()}[
-            feats[name]["dtype"]
-        ]
-        if a.ndim == 1:
-            arrays.append(pa.array(a, type=dtype))
-            fields.append(pa.field(name, dtype))
-        else:
-            arrays.append(
-                pa.FixedSizeListArray.from_arrays(pa.array(a.ravel(), type=dtype), a.shape[1])
-            )
-            fields.append(pa.field(name, pa.list_(dtype, a.shape[1])))
-    return pa.Table.from_arrays(arrays, schema=pa.schema(fields))
-
-
 def write_dataset(out_dir: str, episodes: list, task_texts: list, repo_id: str, fps: float) -> dict:
     """``episodes``: ``[(qc_report, poses)]`` in order. Returns ``meta/info.json``."""
     import pandas as pd
@@ -172,7 +138,8 @@ def write_dataset(out_dir: str, episodes: list, task_texts: list, repo_id: str, 
         start += n
     merged = {k: np.concatenate(v) for k, v in all_cols.items()}
     pq.write_table(
-        _table(merged, feats), os.path.join(root, DATA_PATH.format(chunk_index=0, file_index=0))
+        qc.lerobot_table(merged, feats),
+        os.path.join(root, DATA_PATH.format(chunk_index=0, file_index=0)),
     )
     pq.write_table(
         pa.Table.from_pylist(meta_rows),
@@ -182,7 +149,7 @@ def write_dataset(out_dir: str, episodes: list, task_texts: list, repo_id: str, 
         os.path.join(root, "meta/tasks.parquet")
     )
     with open(os.path.join(root, "meta/stats.json"), "w", encoding="utf-8") as fh:
-        json.dump(stats(merged), fh, indent=2)
+        json.dump(qc.lerobot_stats(merged), fh, indent=2)
     info = {
         "codebase_version": CODEBASE_VERSION,
         "robot_type": "human_hands",

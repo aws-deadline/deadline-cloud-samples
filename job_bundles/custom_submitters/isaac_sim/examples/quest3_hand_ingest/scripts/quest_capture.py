@@ -42,7 +42,7 @@ Frames
   below them). Otherwise the XR space turned Z-up with its origin on the floor under the first
   head pose, flagged ``world_frame_unanchored``.
 
-numpy only.
+numpy only (pyarrow for ``lerobot_table``). quest3_to_policy/scripts/ holds an identical copy.
 """
 
 from __future__ import annotations
@@ -319,3 +319,43 @@ def resample(ts: np.ndarray, poses: np.ndarray, ok: np.ndarray, t: np.ndarray, m
         out[valid, ..., :3] = (1 - ww) * a[..., :3] + ww * b[..., :3]
         out[valid, ..., 3:] = _slerp(a[..., 3:], b[..., 3:], ww[..., 0])
     return out, valid
+
+
+# ------------------------------------------------------------------ LeRobot --
+
+
+def lerobot_stats(cols: dict) -> dict:
+    """LeRobot ``stats.json`` entries: min, max, mean, std and count per feature. NaN samples are
+    skipped; a statistic with no finite samples is null."""
+    import warnings
+
+    out = {}
+    for name, a in cols.items():
+        x = a.astype(np.float64).reshape(len(a), -1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns
+            s = {"min": np.nanmin(x, 0), "max": np.nanmax(x, 0), "mean": np.nanmean(x, 0)}
+            s["std"] = np.nanstd(x, 0)
+        out[name] = {k: [float(v) if np.isfinite(v) else None for v in a] for k, a in s.items()}
+        out[name]["count"] = [len(x)]
+    return out
+
+
+def lerobot_table(cols: dict, feats: dict):
+    """``{column: (n,) or (n, k) array}`` -> a pyarrow table typed by ``feats`` (``info.json``)."""
+    import pyarrow as pa
+
+    arrays, fields = [], []
+    for name, a in cols.items():
+        dtype = {"float32": pa.float32(), "int64": pa.int64(), "bool": pa.bool_()}[
+            feats[name]["dtype"]
+        ]
+        if a.ndim == 1:
+            arrays.append(pa.array(a, type=dtype))
+            fields.append(pa.field(name, dtype))
+        else:
+            arrays.append(
+                pa.FixedSizeListArray.from_arrays(pa.array(a.ravel(), type=dtype), a.shape[1])
+            )
+            fields.append(pa.field(name, pa.list_(dtype, a.shape[1])))
+    return pa.Table.from_arrays(arrays, schema=pa.schema(fields))

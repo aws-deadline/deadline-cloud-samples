@@ -36,13 +36,6 @@ def read_list(path):
         return [ln.strip() for ln in fh if ln.strip()]
 
 
-def metric(name, value, unit="None"):
-    path = os.environ.get("PAI_METRICS_FILE")
-    if path:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"{name} {value} {unit}\n")
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--datasets-file", required=True, help="One LeRobot v3.0 dataset dir per line.")
@@ -102,9 +95,6 @@ def main(argv=None):
         return 2
     with open(os.path.join(out, "datasets.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(names) + "\n")
-    metric("Datasets", len(names), "Count")
-    metric("Episodes", summary["total_episodes"], "Count")
-    metric("FramesAfterTrim", summary["total_frames_after_trim"], "Count")
     log(f"merged {len(names)} datasets: {summary['total_episodes']} episodes, "
         f"{summary['total_frames_after_trim']} frames after trim -> {out}/datasets.txt")
     return 0

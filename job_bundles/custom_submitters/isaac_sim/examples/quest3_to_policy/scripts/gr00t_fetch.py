@@ -8,7 +8,7 @@
                          --backbone-revision-file F --out-file F
         The GR00T checkpoint (every file) and the VLM backbone's config and tokenizer files (no
         weights) from the Hugging Face Hub. Needs huggingface_hub: run it through
-        ``train_gr00t_run.sh --online``, which also passes HF_TOKEN when the job has one.
+        ``gr00t_run.sh --online``, which also passes HF_TOKEN when the job has one.
 
 The *-file arguments hold the values (embedded job files, never interpolated into a shell). The
 downloads go under $PAI_ROOT/gr00t-inputs (the code) and HF_HOME (the Hub cache), so a second task
@@ -135,8 +135,15 @@ def fetch_model(a):
         return 3
     from huggingface_hub import snapshot_download
 
-    model_id, revision = read(a.model_id_file), read(a.revision_file) or None
-    backbone_id, backbone_rev = read(a.backbone_id_file), read(a.backbone_revision_file) or None
+    model_id, revision = read(a.model_id_file), read(a.revision_file)
+    backbone_id, backbone_rev = read(a.backbone_id_file), read(a.backbone_revision_file)
+    for name, value in (("model", revision), ("backbone", backbone_rev)):
+        if not re.fullmatch(r"[0-9a-f]{40}", value):
+            print(
+                f"ERROR: the {name} revision must be a full 40-character commit SHA, got {value!r}",
+                file=sys.stderr,
+            )
+            return 2
     for name, value in (("model", model_id), ("backbone", backbone_id)):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", value):
             print(
@@ -146,7 +153,7 @@ def fetch_model(a):
             return 2
     token = "yes" if os.environ.get("HF_TOKEN") else "no"
     print(
-        f"[fetch] {model_id}@{revision or 'main'} (token: {token}, HF_HOME={os.environ.get('HF_HOME', '')})",
+        f"[fetch] {model_id}@{revision} (token: {token}, HF_HOME={os.environ.get('HF_HOME', '')})",
         flush=True,
     )
     weights = snapshot_download(repo_id=model_id, revision=revision)
@@ -165,7 +172,7 @@ def fetch_model(a):
     size = sum(os.path.getsize(os.path.join(r, f)) for r, _d, fs in os.walk(weights) for f in fs)
     print(f"[fetch] {weights} ({size / 2 ** 30:.2f} GiB)", flush=True)
     print(
-        f"[fetch] {backbone_id}@{backbone_rev or 'main'}: config and tokenizer files only",
+        f"[fetch] {backbone_id}@{backbone_rev}: config and tokenizer files only",
         flush=True,
     )
     backbone = snapshot_download(

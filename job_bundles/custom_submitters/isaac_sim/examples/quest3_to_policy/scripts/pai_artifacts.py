@@ -3,8 +3,7 @@
 """Typed workload artifacts: the minimal schemas, as code, in one place.
 
 The step harness (``run_step.sh``) runs it on the worker to check every input and output
-against these schemas. Stdlib only, Python
-3.9 compatible: it must run on any image that has a ``python3``.
+against these schemas. Stdlib only, Python 3.9 compatible.
 
 Types (``ARTIFACT_TYPES``):
 
@@ -16,7 +15,7 @@ Types (``ARTIFACT_TYPES``):
 ``checkpoint``
     A directory holding ``checkpoint.json``:
     ``{kind, base_model_id, base_revision, created_by_job, files[]}``. ``kind`` is
-    the policy family (``act``, ``gr00t``, ...); ``files`` are paths relative to the
+    the policy family (for example ``gr00t``); ``files`` are paths relative to the
     directory and must all exist.
 ``eval_summary``
     ``eval_summary.json`` (a file, or a directory holding one):
@@ -25,13 +24,9 @@ Types (``ARTIFACT_TYPES``):
 ``files``
     Free-form: a file, or a non-empty directory.
 
-CLI (exit 0 valid / done, 1 invalid, 64 usage)::
+CLI (exit 0 valid, 1 invalid, 64 usage)::
 
-    pai_artifacts.py validate TYPE PATH [--json]
-    pai_artifacts.py checkpoint-manifest DIR --kind KIND [--base-model-id ID] [--base-revision REV]
-    pai_artifacts.py eval-summary OUT --episodes N --successes N [--seed S ...]
-        [--outcome NAME=COUNT ...] [--checkpoint C] [--setting K=V ...] [--scenario-set NAME]
-    pai_artifacts.py dummy-dataset DIR [--episodes N] [--frames-per-episode N] [--fps N] [--task TEXT]
+    pai_artifacts.py validate TYPE PATH
 """
 
 from __future__ import annotations
@@ -43,14 +38,6 @@ import os
 import sys
 
 ARTIFACT_TYPES = ("dataset", "checkpoint", "eval_summary", "files")
-
-#: The file that marks an artifact's root, used to find artifacts in a job's
-#: outputs without knowing their path. ``files`` has none.
-MARKERS = {
-    "dataset": "meta/info.json",
-    "checkpoint": "checkpoint.json",
-    "eval_summary": "eval_summary.json",
-}
 
 CHECKPOINT_MANIFEST = "checkpoint.json"
 EVAL_SUMMARY = "eval_summary.json"
@@ -71,16 +58,6 @@ class Validation(object):
     @property
     def ok(self):
         return not self.errors
-
-    def to_dict(self):
-        return {
-            "type": self.type,
-            "path": self.path,
-            "ok": self.ok,
-            "errors": list(self.errors),
-            "warnings": list(self.warnings),
-            "summary": dict(self.summary),
-        }
 
 
 def _is_int(value):
@@ -152,51 +129,6 @@ def validate_dataset(path):
             "features": sorted(features),
         }
     return out
-
-
-def write_dummy_dataset(path, episodes=1, frames_per_episode=10, fps=30, task="dummy task", extra_info=None):
-    """A LeRobot v3 ``meta/info.json`` plus a JSON-lines frame table.
-
-    Passes :func:`validate_dataset`, but the frames are JSON, not parquet: this is
-    for reference bundles and tests, not for training.
-    """
-    os.makedirs(os.path.join(path, "meta"), exist_ok=True)
-    os.makedirs(os.path.join(path, "data", "chunk-000"), exist_ok=True)
-    frames = episodes * frames_per_episode
-    info = {
-        "codebase_version": "v3.0",
-        "robot_type": "dummy",
-        "fps": fps,
-        "total_episodes": episodes,
-        "total_frames": frames,
-        "total_tasks": 1,
-        "chunks_size": 1000,
-        "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.jsonl",
-        "features": {
-            "observation.state": {"dtype": "float32", "shape": [1], "names": ["x"]},
-            "action": {"dtype": "float32", "shape": [1], "names": ["x"]},
-            "timestamp": {"dtype": "float32", "shape": [1], "names": None},
-            "episode_index": {"dtype": "int64", "shape": [1], "names": None},
-            "frame_index": {"dtype": "int64", "shape": [1], "names": None},
-        },
-    }
-    info.update(extra_info or {})
-    with open(os.path.join(path, DATASET_INFO), "w", encoding="utf-8") as handle:
-        json.dump(info, handle, indent=2, sort_keys=True)
-    with open(os.path.join(path, "meta", "tasks.jsonl"), "w", encoding="utf-8") as handle:
-        handle.write(json.dumps({"task_index": 0, "task": task}) + "\n")
-    with open(os.path.join(path, "data", "chunk-000", "file-000.jsonl"), "w", encoding="utf-8") as handle:
-        for ep in range(episodes):
-            for i in range(frames_per_episode):
-                row = {
-                    "episode_index": ep,
-                    "frame_index": i,
-                    "timestamp": i / float(fps),
-                    "observation.state": [float(i)],
-                    "action": [float(i + 1)],
-                }
-                handle.write(json.dumps(row) + "\n")
-    return path
 
 
 # --------------------------------------------------------------- checkpoint --
@@ -383,16 +315,6 @@ def validate(artifact_type, path):
 # ---------------------------------------------------------------------- CLI --
 
 
-def _pairs(items, what):
-    out = {}
-    for item in items or ():
-        if "=" not in item:
-            raise SystemExit("pai_artifacts: %s must be NAME=VALUE, got %r" % (what, item))
-        key, value = item.split("=", 1)
-        out[key] = value
-    return out
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pai_artifacts.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command")
@@ -400,65 +322,17 @@ def main(argv=None):
     p = sub.add_parser("validate", help="Validate an artifact.")
     p.add_argument("type", choices=ARTIFACT_TYPES)
     p.add_argument("path")
-    p.add_argument("--json", action="store_true")
-
-    p = sub.add_parser("checkpoint-manifest", help="Write checkpoint.json for a directory.")
-    p.add_argument("path")
-    p.add_argument("--kind", required=True)
-    p.add_argument("--base-model-id", default="")
-    p.add_argument("--base-revision", default="")
-
-    p = sub.add_parser("eval-summary", help="Write eval_summary.json (Wilson 95% CI).")
-    p.add_argument("out")
-    p.add_argument("--episodes", type=int, required=True)
-    p.add_argument("--successes", type=int, required=True)
-    p.add_argument("--seed", type=int, action="append", default=[])
-    p.add_argument("--outcome", action="append", default=[])
-    p.add_argument("--checkpoint", default="")
-    p.add_argument("--setting", action="append", default=[])
-    p.add_argument("--scenario-set", default="")
-
-    p = sub.add_parser("dummy-dataset", help="Write a tiny LeRobot v3 dataset (JSON frames).")
-    p.add_argument("path")
-    p.add_argument("--episodes", type=int, default=1)
-    p.add_argument("--frames-per-episode", type=int, default=10)
-    p.add_argument("--fps", type=int, default=30)
-    p.add_argument("--task", default="dummy task")
 
     args = parser.parse_args(argv)
     if args.command == "validate":
         result = validate(args.type, args.path)
-        if args.json:
-            print(json.dumps(result.to_dict(), sort_keys=True))
-        else:
-            for err in result.errors:
-                print("ERROR: %s" % err, file=sys.stderr)
-            for warn in result.warnings:
-                print("WARNING: %s" % warn, file=sys.stderr)
-            if result.ok:
-                print("valid %s: %s %s" % (args.type, result.path, json.dumps(result.summary, sort_keys=True)))
+        for err in result.errors:
+            print("ERROR: %s" % err, file=sys.stderr)
+        for warn in result.warnings:
+            print("WARNING: %s" % warn, file=sys.stderr)
+        if result.ok:
+            print("valid %s: %s %s" % (args.type, result.path, json.dumps(result.summary, sort_keys=True)))
         return 0 if result.ok else 1
-    if args.command == "checkpoint-manifest":
-        write_checkpoint_manifest(args.path, args.kind, args.base_model_id, args.base_revision)
-        return 0 if validate_checkpoint(args.path).ok else 1
-    if args.command == "eval-summary":
-        outcomes = dict((k, int(v)) for k, v in _pairs(args.outcome, "--outcome").items())
-        summary = make_eval_summary(
-            args.episodes,
-            args.successes,
-            args.seed,
-            outcomes,
-            args.checkpoint,
-            _pairs(args.setting, "--setting"),
-            args.scenario_set,
-        )
-        out = os.path.join(args.out, EVAL_SUMMARY) if os.path.isdir(args.out) else args.out
-        with open(out, "w", encoding="utf-8") as handle:
-            json.dump(summary, handle, indent=2, sort_keys=True)
-        return 0 if validate_eval_summary(out).ok else 1
-    if args.command == "dummy-dataset":
-        write_dummy_dataset(args.path, args.episodes, args.frames_per_episode, args.fps, args.task)
-        return 0 if validate_dataset(args.path).ok else 1
     parser.print_help()
     return 64
 

@@ -4,8 +4,7 @@
 
 Input: augment_mimicgen's `dataset`, whose plans/index.json lists every episode's verified plan
 (plans/<name>/{gr1t2.npz, verify.json}). Sources = every non-augmented plan (the seated release variants of each
-source clip) plus up to --aug-per-clip augmented plans per clip, spread by start-pose angle, exactly as the trophy
-job's select_dart_sources.py chose them. A plan counts only when its verify.json says seated and stays.
+source clip) plus up to --aug-per-clip augmented plans per clip, spread by start-pose angle. A plan counts only when its verify.json says seated and stays.
 Copies each gr1t2.npz to --stage-dir/<name>/ and writes --stage-dir/sources.txt (absolute paths).
 
 Usage: python recovery_dart_sources.py --dataset DIR --stage-dir TMP [--aug-per-clip 8]
@@ -29,6 +28,10 @@ def select(dataset, aug_per_clip):
         raise SystemExit(f"ERROR: {dataset} has no plans/index.json: recovery_dart needs augment_mimicgen's dataset "
                          "(verified plans), not a plain LeRobot dataset")
     plans = read_json(idx_path)["plans"]
+    for p in plans:   # plan names become directory names
+        n = str(p.get("name", ""))
+        if not n or "/" in n or "\\" in n or n.startswith(".") or " " in n:
+            raise SystemExit(f"ERROR: bad plan name {n!r} in {idx_path}")
 
     def verified(p):
         vj = os.path.join(dataset, "plans", p["name"], "verify.json")

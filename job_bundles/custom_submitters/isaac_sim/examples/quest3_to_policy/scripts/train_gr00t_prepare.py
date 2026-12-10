@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""train_gr00t Curate, one dataset (ported verbatim from a standalone prepare script):
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""train_gr00t Curate, one dataset:
 validate a LeRobot v3.0 dataset against the GR1 embodiment layout
-and convert it to the GR00T-flavoured LeRobot v2.1 layout Isaac-GR00T 1b4a642 loads.
+and convert it to the GR00T-flavored LeRobot v2.1 layout Isaac-GR00T 1b4a642 loads.
 
-Input: a LeRobot v3.0 dataset as written by retarget/bundle/scripts/build_dataset.py (one 256x256 ego video,
+Input: a LeRobot v3.0 dataset as written by augment_mimicgen_build_dataset.py (one 256x256 ego video,
 observation.state / action (29,) float32, 20 Hz, meta/modality.json). The dataset root is either --dataset-dir
-itself or its single subdirectory holding meta/info.json (build_dataset.py writes OutputDir/dataset/<name>/).
+itself or its single subdirectory holding meta/info.json (OutputDir/dataset/<name>/).
 
 Validation (exit 2 on any failure, before a GPU is spent):
   * codebase v3.0, fps 20, exactly one video feature of shape (256, 256, 3);
-  * state and action are (29,) float32 with joint names in the GR1 order of build_dataset.py, and modality.json
+  * state and action are (29,) float32 with joint names in the GR1 order of augment_mimicgen_build_dataset.py, and modality.json
     slices them as left_arm 7 | right_arm 7 | left_hand 6 | right_hand 6 | waist 3 (the layout of Isaac-GR00T's
     pre-registered ``robocasa_gr1_tabletop`` modality config: GR1 arms + waist + 6-DoF Fourier hands);
   * every episode is longer than the 8-step action chunk, every value finite, frame counts consistent.
 
-Conversion (v3.0 -> v2.1, GR00T flavour):
+Conversion (v3.0 -> v2.1, GR00T flavor):
   * data/chunk-000/episode_XXXXXX.parquet per episode, with annotation.human.task_description;
   * videos/chunk-000/observation.images.ego_view/episode_XXXXXX.mp4, FRAME-EXACT: the concatenated AV1 file is
     decoded and each episode's frames re-encoded with libx264 (Isaac-GR00T's own converter stream-copies at
@@ -167,7 +168,7 @@ def encode(frames, path, fps=FPS):
 
 class _StreamReader:
     """Sequential frame access into the v3.0 multi-episode video files without holding a whole file in memory
-    (augfull's file-000 is ~55k frames = ~11 GB decoded). Reopens only if asked to go backwards."""
+    (a ~55k-frame file is ~11 GB decoded). Reopens only if asked to go backwards."""
 
     def __init__(self, root):
         self.root, self.src, self.c, self.it, self.pos = root, None, None, None, 0
@@ -198,8 +199,6 @@ class _StreamReader:
 
 
 def convert(root, out, info, vkey, ep, data, tasks, trim=0, still_keep=-1, still_eps=0.002):
-    import pandas as pd
-
     if os.path.isdir(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "meta"))

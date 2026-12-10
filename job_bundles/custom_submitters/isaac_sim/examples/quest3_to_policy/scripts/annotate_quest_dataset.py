@@ -2,14 +2,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """annotate_quest step 3: the annotated LeRobot v3 dataset and the HTML QC report.
 
-Adapted from a video hand-pose dataset builder. Changes, marked
-"annotate_quest:": sessions without video give a dataset without the video feature (all sessions must
-agree); an extra annotation.head.pose_world column; the task may come from the session header.
+Sessions without video give a dataset without the video feature (all sessions must agree). The head pose is an
+extra annotation.head.pose_world column. The task may come from the session header.
 
     annotate_quest_dataset.py --clips-dir D --num-clips N --output-dir OUT [--task-file F] [--scene F]
         [--repo-id local/quest_demos]
 
-Reads OUT/annotations/clips/<clip>/ (step 3) for the first N clips and writes:
+Reads OUT/annotations/clips/<clip>/ (step 2) for the first N clips and writes:
 
 OUT/dataset/                    LeRobot v3.0, one episode per clip, rejected clips included and marked
   meta/info.json                features (annotations are extra columns; see FEATURES), fps, totals
@@ -41,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import annotate_quest_common as common  # noqa: E402
+import quest_capture as qc  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -74,7 +74,7 @@ def features(width, height, fps, codec, has_video=True):
         "annotation.camera.valid": {"dtype": "bool", "shape": [1], "names": None},
         "annotation.head.pose_world": {"dtype": "float32", "shape": [7], "names": POSE_NAMES},
     }
-    if not has_video:  # annotate_quest: pose-only sessions
+    if not has_video:  # pose-only sessions
         del f[VIDEO_KEY]
     for side in ("right", "left"):
         p = "annotation.hand.%s." % side
@@ -106,7 +106,7 @@ def pose7(T):
     return out
 
 
-def episode_columns(ep, start, ann, arr, task_index, fps):
+def episode_columns(ep, start, arr, task_index, fps):
     n = len(arr["phase"])
     cols = {
         "timestamp": (np.arange(n) / fps).astype(np.float32),
@@ -129,37 +129,6 @@ def episode_columns(ep, start, ann, arr, task_index, fps):
         cols[p + "valid"] = arr["%s_valid" % side].astype(bool)
         cols[p + "confidence"] = arr["%s_confidence" % side].astype(np.float32)
     return cols
-
-
-def to_arrow(cols):
-    import pyarrow as pa
-
-    out = {}
-    for k, v in cols.items():
-        if v.ndim == 1:
-            out[k] = pa.array(v)
-        else:
-            width = v.shape[1]
-            out[k] = pa.FixedSizeListArray.from_arrays(pa.array(v.reshape(-1)), width)
-    return pa.table(out)
-
-
-def stats(all_cols, feats):
-    out = {}
-    for k, spec in feats.items():
-        if spec["dtype"] == "video" or k not in all_cols:
-            continue
-        v = all_cols[k].astype(np.float64)
-        v = v.reshape(len(v), -1)
-        with np.errstate(all="ignore"):
-            import warnings
-
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                s = {"min": np.nanmin(v, 0), "max": np.nanmax(v, 0), "mean": np.nanmean(v, 0), "std": np.nanstd(v, 0)}
-        out[k] = {m: [None if not np.isfinite(x) else float(x) for x in a] for m, a in s.items()}
-        out[k]["count"] = [int(len(v))]
-    return out
 
 
 def write_report(path, rows, title, info):
@@ -222,7 +191,7 @@ def main(argv=None):
     import pyarrow.parquet as pq
 
     try:
-        clips = common.list_clips(a.clips_dir)
+        clips = qc.list_sessions(a.clips_dir)
         if a.num_clips > len(clips):
             raise common.InputError("NumClips=%d, but ClipsDir has %d clips" % (a.num_clips, len(clips)))
         clips = clips[:a.num_clips]
@@ -233,7 +202,7 @@ def main(argv=None):
     task = common.read_text_file(a.task_file)
     if not task and scene_path:
         task = str(common.load_json(scene_path).get("task") or "")
-    if not task:  # annotate_quest: the first session header's task
+    if not task:  # the first session header's task
         ann_root0 = os.path.join(a.output_dir, "annotations", "clips")
         p0 = os.path.join(ann_root0, clips[0][0], "annotation.json")
         task = str((json.loads(Path(p0).read_text(encoding="utf-8")).get("task") if os.path.isfile(p0) else "") or "")
@@ -249,7 +218,7 @@ def main(argv=None):
     rep = os.path.join(a.output_dir, "qc_report")
     for d in (ds, rep):
         shutil.rmtree(d, ignore_errors=True)
-    # annotate_quest: a clip's "video" is the session's (or None); every session must agree.
+    # A clip's "video" is the session's (or None); every session must agree.
     clips = [(c, common.video_for(a.clips_dir, c)) for c, _ in clips]
     has_video = bool(clips[0][1])
     odd = [c for c, v in clips if bool(v) != has_video]
@@ -268,7 +237,7 @@ def main(argv=None):
     codec = CODECS.get(vi0.get("codec") or "", vi0.get("codec") or "unknown")
     feats = features(vi0["width"], vi0["height"], fps, codec, has_video)
 
-    tables, all_cols, episodes, rows = [], {}, [], []
+    all_cols, episodes, rows = {}, [], []
     start = 0
     annotators = {}
     thresholds = {}
@@ -282,8 +251,7 @@ def main(argv=None):
                 clip, vi["width"], vi["height"], vi["fps"], vi0["width"], vi0["height"], vi0["fps"]), file=sys.stderr)
             return 1
         n = len(arr["phase"])
-        cols = episode_columns(ep, start, ann, arr, 0, fps)
-        tables.append(to_arrow(cols))
+        cols = episode_columns(ep, start, arr, 0, fps)
         for k, v in cols.items():
             all_cols.setdefault(k, []).append(v)
         video_meta = {}
@@ -317,7 +285,7 @@ def main(argv=None):
             "annotation/annotators": json.dumps(ann.get("annotators") or {}),
         })
         start += n
-        # trophy Output A sidecar
+        # The retarget step's input (demo.npz or unusable.json per clip)
         dd = os.path.join(ds, "demos", clip)
         shutil.copytree(os.path.join(d, "demo"), dd)
         if ann.get("overlay") and os.path.isfile(os.path.join(d, "overlay.jpg")):
@@ -329,14 +297,12 @@ def main(argv=None):
     with open(os.path.join(ds, "demos", "clips.txt"), "w") as fh:
         fh.write("".join(c + "\n" for c, _ in clips))
 
-    import pyarrow as pa
-
-    pq.write_table(pa.concat_tables(tables), os.path.join(ds, "data", "chunk-000", "file-000.parquet"))
+    merged = {k: np.concatenate(v) for k, v in all_cols.items()}
+    pq.write_table(qc.lerobot_table(merged, feats), os.path.join(ds, "data", "chunk-000", "file-000.parquet"))
     pd.DataFrame(episodes).to_parquet(os.path.join(ds, "meta", "episodes", "chunk-000", "file-000.parquet"), index=False)
     pd.DataFrame({"task_index": [0]}, index=pd.Index([task], name="task")).to_parquet(os.path.join(ds, "meta", "tasks.parquet"))
-    merged = {k: np.concatenate(v) for k, v in all_cols.items()}
     Path(os.path.join(ds, "meta", "stats.json")).write_text(
-        json.dumps(stats(merged, feats), indent=1),
+        json.dumps(qc.lerobot_stats(merged), indent=1),
         encoding="utf-8",
     )
     accepted = sum(not r["rejected"] for r in rows)
@@ -369,7 +335,7 @@ def main(argv=None):
             "pose_layout": POSE_NAMES,
             "raw_video": "videos/ hold the input clips unmodified, one file per episode" if has_video else None,
             "accepted_episodes": accepted, "rejected_episodes": len(clips) - accepted,
-            "demos": "demos/clips.txt + demos/<clip>/{demo.npz|unusable.json, build_summary.json} (trophy Output A)",
+            "demos": "demos/clips.txt + demos/<clip>/{demo.npz|unusable.json, build_summary.json} (the retarget step's input)",
             "annotators": annotators,
         },
     }
@@ -382,9 +348,6 @@ def main(argv=None):
     write_report(os.path.join(rep, "index.html"), rows, "Annotation QC: %d clips" % len(rows), report_info)
     print("[dataset] %d episodes (%d accepted, %d rejected), %d frames -> %s; report -> %s" % (
         len(clips), accepted, len(clips) - accepted, start, ds, os.path.join(rep, "index.html")))
-    with open(os.environ.get("PAI_METRICS_FILE", os.devnull), "a") as fh:
-        fh.write("Episodes %d Count\nAcceptedEpisodes %d Count\nRejectedEpisodes %d Count\n" % (
-            len(clips), accepted, len(clips) - accepted))
     return 0
 
 

@@ -1,11 +1,12 @@
-"""Retarget human trophy demos (Output A demo.npz) to GR1T2 joint position targets (Output B gr1t2.npz).
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""Retarget human trophy demos (annotate_quest's demo.npz) to GR1T2 joint position targets (gr1t2.npz).
 
 Per clip:
   * Human right-hand track: anatomical wrist frame from the 21 keypoints (retarget_common.hand_frame_from_keypoints;
     the same construction maps onto the robot hand, which reproduces Isaac Lab's GR1T2Retargeter convention:
     right = OpenXR wrist * Rz(180), left = identity), gaps interpolated, smoothed, expressed in the robot frame
     through T_robot_base (the trophy placement).
-  * Contact plan: the validated pinch (retarget/grasp.json) applied to cube_start; the grasp variant (one of the
+  * Contact plan: the validated pinch (retarget/grasps/) applied to cube_start; the grasp variant (one of the
     cube's 24 symmetries x a tilt about the pinch axis) and the seat symmetry (any of the 24 seated poses) are
     chosen jointly to minimize the wrist rotation between grasp and release, subject to IK reachability and
     clearance. demo.npz cube_seated is NOT used for the symmetry (it is unreliable: the human reorients with the
@@ -18,7 +19,7 @@ Per clip:
     Fingers: dex-retargeting DexPilot with Isaac Lab's Fourier configs during approach/return, the validated
     pre-shape / squeeze around contact. Mimic joints written with the USD's gearing. Left arm holds idle.
 
-Usage: retarget/.venv/bin/python scripts/retarget_clips.py [demo_dir_glob ...] [--out retarget]
+Usage: python scripts/retarget_clips.py [demo_dir_glob ...] [--out retarget]
 """
 
 from __future__ import annotations
@@ -47,19 +48,17 @@ PH = {n: i for i, n in enumerate(PHASES)}
 DUR = dict(idle_min=1.0, approach_min=0.8, descend=0.8, close=0.5, lift=0.6, transport_min=1.6, insert=1.0,
            settle=0.3, release=0.4, retreat=0.6, return_min=1.2, hold_min=2.0, release_slow=1.2)
 PREGRASP_DZ, LIFT_DZ, PREINSERT_DZ, RELEASE_DZ, RETREAT_DZ = 0.06, 0.06, 0.05, 0.040, 0.08
-# RELEASE_DZ: the cube center is 40 mm above its seat when the fingers open. MuJoCo seating basin
-# (retarget/_dev/check_drop_height.py = assets/check_drop.py with the drop height as a parameter): 2 deg / 1 mm sigma
-# seats 20/20 from 10-40 mm; 4 deg / 2 mm seats 19/20 (10, 20 mm) and 20/20 (30, 40 mm). The three-finger pinch's
+# RELEASE_DZ: the cube center is 40 mm above its seat when the fingers open. In a MuJoCo drop test the seating
+# basin covers 10-40 mm drops at 2-4 deg / 1-2 mm of release noise. The three-finger pinch's
 # ring finger sits on the cube's lower face, so a lower release puts it on the base top.
 RELEASE_DZS = (0.010, 0.015, 0.020, 0.030, 0.040)   # tried lowest first; RELEASE_DZ is the ceiling
-# Plan score cost per mm of release height above 10 mm. In Isaac (debug runs 3-4) every 10 mm release seated
-# (3/3) and 2 of 3 40 mm releases tumbled the cube out of the socket.
+# Plan score cost per mm of release height above 10 mm. In Isaac, 10 mm releases seat and 40 mm releases tend to
+# tumble the cube out of the socket.
 RELEASE_DZ_COST = 0.15
 RELEASE_PART = 0.4   # two-stage release: fraction of the phase spent parting the pads (q_cmd -> q_rel)
 SLOW_RELEASE_ALL = True   # "auto" profile: slow release (squeeze ramped off, cube slides between the pads) everywhere
 # Release profiles (--release-variants). Replays are deterministic and each profile seats a different subset of
-# clips (full6 blend 9, full10 two-stage/slow 8, union 15), so the job replays every profile and keeps each
-# verified success: blend = one cmd -> open min-jerk blend over 0.4 s; twostage = part the pads by ~7 mm, then
+# clips (their union seats the most), so the job replays every profile and keeps each verified success: blend = one cmd -> open min-jerk blend over 0.4 s; twostage = part the pads by ~7 mm, then
 # open; slow = squeeze ramped to the touch pose over 0.84 s of 1.2 s, then part and open.
 RELEASE_PROFILES = ("slow", "blend", "twostage")
 IK_TOL_CONTACT = (0.0025, 2.0)   # grasp and release keyframes (m, deg)
@@ -77,7 +76,7 @@ POSTURE_BIASES = (   # (solver, null-space posture overrides in rad), tried in o
 SELF_CLEAR = 0.008      # keyframes: right arm/hand hulls this far from the torso, pelvis and left arm
 SELF_CLEAR_SWEEP = 0.004   # joint-space sweeps between keyframes (approach, transport, return)
 # Self-collision pairs (Isaac's GR1T2 has enabled_self_collisions=True). Reaching left of the midline adducts the
-# right shoulder and the upper arm hits the torso (MuJoCo, base at the midline, 2026-10-28).
+# right shoulder and the upper arm hits the torso (base at the midline).
 SELF_MOVING = ["right_upper_arm_yaw_link", "right_hand_yaw_link", "right_hand_pitch_link"]
 SELF_OBSTACLES = ["waist_roll_link", "base_link", "left_upper_arm_yaw_link", "left_hand_yaw_link",
                   "left_hand_pitch_link"]
@@ -271,7 +270,7 @@ def mimic_project(qd):
 
 # ------------------------------------------------------------ the planner ---
 class Retargeter:
-    def __init__(self, base_xy_w=None, base_yaw_deg=None, fingers=4, squeeze_scale=1.0):
+    def __init__(self, base_xy_w=None, base_yaw_deg=None, squeeze_scale=1.0):
         self.robot = C.Robot()
         self.ik_arms = K.ArmIK(self.robot)
         self.ik_waist = K.ArmIK(self.robot, waist=True)
@@ -279,15 +278,12 @@ class Retargeter:
         self.anat = K.robot_anatomical_frames(self.robot)
         self.hand = HandModel(self.robot)
         self.fingers = Fingers()
-        # validated grasps (scripts/retarget_grasp_design.py): retarget/grasps/*.json, else retarget/grasp.json
-        files = sorted(glob.glob(os.path.join(C.RETARGET, "grasps", "*.json"))) or \
-            [os.path.join(C.RETARGET, "grasp.json")]
+        # validated grasps: retarget/grasps/*.json
+        files = sorted(glob.glob(os.path.join(C.RETARGET, "grasps", "*.json")))
         self.grasps = []
         for f in files:
             g = json.loads(Path(f).read_text(encoding="utf-8"))
             if not g.get("mujoco_validation", {}).get("held", False):
-                continue
-            if fingers and int(g.get("fingers", 4)) != int(fingers):   # 4: thumb vs index/middle/ring; 5: + pinky
                 continue
             G = np.array(g["T_hand_cube"])
             # squeeze = command - touch, designed against MuJoCo's kp 60 N m/rad finger drives. Isaac's USD
@@ -308,8 +304,7 @@ class Retargeter:
                 self.grasps[-1]["delta"] = np.array(iso["T"])
                 self.grasps[-1]["delta_source"] = f"isaac grasp-only replay {iso.get('job')} ({', '.join(iso.get('clips', []))})"
         if not self.grasps:
-            raise RuntimeError(f"no validated {fingers}-finger grasp in retarget/grasps or retarget/grasp.json")
-        self.fingers_used = int(fingers or 0)
+            raise RuntimeError("no validated grasp in retarget/grasps")
         self.squeeze_scale = float(squeeze_scale)
         pl = C.load_placement()
         self.base_xy_w = base_xy_w if base_xy_w is not None else pl["base_xy_world"]
@@ -656,7 +651,7 @@ class Retargeter:
     def run(self, demo, name=""):
         t0 = time.time()
         flags = []
-        T_rs = self.T_rb  # Stage A: base frame == sheet frame
+        T_rs = self.T_rb  # the base is fixed: base frame == sheet frame
         trk = human_track(demo, "right", T_rs)
         if trk is None:
             raise RuntimeError("no valid right-hand frames")
@@ -687,11 +682,11 @@ class Retargeter:
             T[:3, :3] = Th[:3, :3] @ Ra.T
             return T, kidx
 
-        # Releases above 10 mm drop the cube far enough to tumble it (Isaac: 1/4 seated at 20 mm). There the grip
+        # Releases above 10 mm drop the cube far enough to tumble it. There the grip
         # is let go slowly: the squeeze ramps linearly to the touch pose over most of a longer phase, so the cube
         # slides down between the pads under friction instead of falling free, then the pads part and open.
-        # Full runs 6 and 10 showed both fast profiles (one cmd -> open blend; two-stage part-then-open) kick some
-        # 10 mm releases 3-9 mm / 8-22 deg, different clips each; the slow release seated 3/4 at 20 mm.
+        # Both fast profiles (one cmd -> open blend; two-stage part-then-open) can kick a 10 mm release 3-9 mm /
+        # 8-22 deg, on different clips; the slow release seats most 20 mm releases.
         profile = getattr(self, "release_profile", "auto")
         if profile == "auto":
             profile = "slow" if (SLOW_RELEASE_ALL or plan.get("release_dz", RELEASE_DZS[0]) > RELEASE_DZS[0] + 1e-6) \
@@ -782,7 +777,7 @@ class Retargeter:
                 # Two stages at the release pose. First every pad parts from the cube by the same ~7 mm (q_rel)
                 # over RELEASE_PART of the phase, so the cube drops straight; then the hand opens fully. A single
                 # cmd -> open blend parts the thumb and the fingers at different times, and in Isaac the late side
-                # kicked the cube ~5 mm sideways and 10-12 deg onto a socket wall (full run 6: 4 of 13 clips).
+                # can kick the cube ~5 mm sideways and 10-12 deg onto a socket wall.
                 if slow_release:
                     if s < 0.7:
                         hq = mix(self.q_cmd, self.q_touch, s / 0.7)
@@ -968,9 +963,6 @@ def main():
     ap.add_argument("--strict", action="store_true",
                     help="Job mode: a clip that cannot be planned (RuntimeError) is written as <out>/<clip>/"
                          "skipped.json and the run succeeds; any other exception exits non-zero.")
-    ap.add_argument("--fingers", type=int, default=4, choices=(0, 4, 5),
-                    help="Grasp library subset: 4 = thumb vs index + middle + ring (pinky tucked, as the human "
-                         "demos), 5 = pinky on the same face too, 0 = all.")
     ap.add_argument("--release-variants", default="",
                     help="Comma list of release profiles (slow, blend, twostage). Each is written to "
                          "<out>/<clip>/variants/<profile>/gr1t2.npz; <out>/<clip>/gr1t2.npz is the first.")
@@ -983,12 +975,12 @@ def main():
         name = os.path.basename(os.path.normpath(d))
         os.makedirs(os.path.join(args.out, name), exist_ok=True)
         Path(os.path.join(args.out, name, "skipped.json")).write_text(
-            json.dumps(dict(clip=name, skipped=True, reason="no demo.npz (Output A marked the clip unusable)"), indent=1),
+            json.dumps(dict(clip=name, skipped=True, reason="no demo.npz (annotate_quest marked the clip unusable)"), indent=1),
             encoding="utf-8",
         )
         print(f"{name}: skipped (no demo.npz)")
     dirs = [d for d in dirs if d not in missing]
-    rt = Retargeter(fingers=args.fingers, squeeze_scale=args.squeeze_scale)
+    rt = Retargeter(squeeze_scale=args.squeeze_scale)
     summary = []
     for d in dirs:
         name = os.path.basename(os.path.normpath(d))

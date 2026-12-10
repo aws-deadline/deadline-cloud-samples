@@ -1,41 +1,22 @@
 # shellcheck shell=bash
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #
-# The runtime layer: turns a PUBLIC, unmodified image into one the workloads can
-# run in. Sourced (not executed) by run_step.sh, so its exports reach the task
-# command.
+# The runtime layer: prepares the conda queue environment session (the isaaclab
+# package) so the workloads can run in it. Sourced (not executed) by
+# run_step.sh and pai_python.sh, so its exports reach the task command.
 #
 #   pai_runtime_init SCRIPT_DIR
 #
-# What a custom Isaac Sim image would bake, and
-# where each item lives now:
+# What it sets up:
 #
-#   ENV HOME=/tmp/isaac-home         -> HOME on the persistent volume, below
-#   chmod a+rx /isaac-sim,           -> not needed: tasks run as container root
-#   chmod -R a+rwX kit/{cache,...}      (--user 0:0, mapped to the host job user)
-#   isaac-env shim (entrypoint       -> pai_isaac_env, below
-#     exports + setup_python_env.sh)
-#   /usr/local/bin/python shim       -> <env>/shim/python (runtime_setup.py)
-#   ENV ACCEPT_EULA/PRIVACY_CONSENT/ -> pai_nvidia_license: EULA only when the customer accepts it
-#     HEADLESS/ENABLE_CAMERAS
-#   ENV PYTHONPYCACHEPREFIX          -> exported below
-#   LeRobot, ffmpeg, X11             -> the workload's requirements file, built
-#                                       by runtime_setup.py into a cached venv
+#   HOME and caches                  -> on the persistent volume, below
+#   ACCEPT_EULA/HEADLESS/            -> pai_nvidia_license: EULA only when the customer accepts it
+#     ENABLE_CAMERAS
+#   PYTHONPYCACHEPREFIX              -> exported below
+#   LeRobot, ffmpeg, ...             -> $PAI_REQUIREMENTS_FILE, built by
+#                                       runtime_setup.py into a cached venv
 #
-# The image ENTRYPOINT never runs (the queue environment starts the container
-# with --entrypoint /bin/sh and docker-execs every action). For
-# nvcr.io/nvidia/isaac-lab:2.3.2 that entrypoint is /isaac-sim/runheadless.sh,
-# which only gates on ACCEPT_EULA (license.sh), prints the privacy notice and
-# starts the WebRTC streaming app, so there is nothing of it to keep. The
-# environment Isaac Python needs comes from /isaac-sim/python.sh instead:
-# CARB_APP_PATH, ISAAC_PATH, EXP_PATH and `source setup_python_env.sh` (here, for
-# every command), plus RESOURCE_NAME, LD_PRELOAD=kit/libcarb.so and
-# vulkan_check.sh (through the python shim, for python commands only, as in the
-# old image).
-#
-# Overrides (tests, odd fleets): DEADLINE_PAI_ROOT replaces the persistent-volume
-# root; DEADLINE_PAI_RUNTIME=off skips this layer entirely, for an image that
-# already bakes everything.
+# Override (tests, odd fleets): DEADLINE_PAI_ROOT replaces the persistent-volume root.
 
 pai_log() { echo "[runtime] $*"; }
 
@@ -52,56 +33,8 @@ pai_nvidia_license() {
   fi
 }
 
-pai_isaac_env() {
-  # Same exports as Isaac Sim's python.sh and the old image's isaac-env shim.
-  local isaac_sim="$1"
-  export CARB_APP_PATH="$isaac_sim/kit"
-  export ISAAC_PATH="$isaac_sim"
-  export EXP_PATH="$isaac_sim/apps"
-  # setup_python_env.sh expands $PYTHONPATH / $LD_LIBRARY_PATH unguarded, which
-  # aborts a `set -u` caller when they are unset.
-  local had_u=0
-  case "$-" in *u*) had_u=1; set +u ;; esac
-  # shellcheck disable=SC1091
-  source "$isaac_sim/setup_python_env.sh"
-  [ "$had_u" -eq 1 ] && set -u
-  # The old image's ENV lines, except the EULA, which only the customer accepts.
-  pai_nvidia_license
-  # --headless alone gives no cameras; ENABLE_CAMERAS selects the rendering kit.
-  export HEADLESS="${HEADLESS:-1}"
-  export ENABLE_CAMERAS="${ENABLE_CAMERAS:-1}"
-}
-
-pai_kit_cache() {
-  # Kit writes its shader and derived-data caches into the INSTALL tree
-  # (kit/cache), not HOME, and the container is --rm. Point it at the volume,
-  # one directory per image, since the caches are version specific. This is the
-  # a warm cache saves minutes of cold boot.
-  local isaac_sim="$1" image_key="$2"
-  local target="$PAI_ROOT/kit-cache/$image_key"
-  local link="$isaac_sim/kit/cache"
-  mkdir -p "$target" 2>/dev/null || { pai_log "WARNING: cannot create $target; Kit cache stays cold"; return 0; }
-  if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
-    :
-  elif rm -rf "$link" 2>/dev/null && ln -s "$target" "$link" 2>/dev/null; then
-    :
-  else
-    pai_log "WARNING: cannot link $link to $target (not root?); Kit cache stays cold"
-    return 0
-  fi
-  if [ -n "$(find "$target" -type f 2>/dev/null | head -1)" ]; then
-    pai_log "Kit cache: WARM ($target)"
-  else
-    pai_log "Kit cache: COLD ($target): expect a slow first Kit boot"
-  fi
-}
-
 pai_runtime_init() {
   local script_dir="$1"
-  if [ "${DEADLINE_PAI_RUNTIME:-on}" = "off" ]; then
-    pai_log "DEADLINE_PAI_RUNTIME=off: using the image as is"
-    return 0
-  fi
 
   if [ -n "${DEADLINE_PAI_ROOT:-}" ]; then
     PAI_ROOT="$DEADLINE_PAI_ROOT"
@@ -124,12 +57,9 @@ pai_runtime_init() {
     return 70
   }
 
-  # Identity. Tasks run as container root (--user 0:0), so these resolve to
-  # root, but an image run under another uid has no passwd entry, and
-  # getpass.getuser() (torch, wandb) raises KeyError without LOGNAME/USER.
-  # HOME on the volume keeps ~/.cache/ov, ~/.nv/ComputeCache,
-  # ~/.local/share/ov and ~/.cache/torch (ACT's ResNet-18 weights) across
-  # sessions; an unknown uid would otherwise get an unwritable HOME=/.
+  # Identity. getpass.getuser() (torch, wandb) raises KeyError without LOGNAME/USER for a uid with no passwd
+  # entry. HOME on the volume keeps ~/.cache/ov, ~/.nv/ComputeCache, ~/.local/share/ov and ~/.cache/torch
+  # across sessions.
   local name
   name="$(id -un 2>/dev/null)" || name="uid$(id -u)"
   export USER="$name" LOGNAME="$name"
@@ -140,56 +70,35 @@ pai_runtime_init() {
   # The queue environment sets HF_HOME to its model cache when it has one.
   export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
   export WANDB_MODE="${WANDB_MODE:-disabled}"
-  # Kit writes a lot of __pycache__; keep it off read-only image paths.
-  export PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-/tmp/pycache}"
+  # Kit writes a lot of __pycache__; keep it off the shared conda environment.
+  export PYTHONPYCACHEPREFIX="$PAI_ROOT/pycache"   # not shared /tmp: another user could plant .pyc files
   mkdir -p "$XDG_CACHE_HOME" "$PYTHONPYCACHEPREFIX" 2>/dev/null || true
 
-  local image="${DEADLINE_DOCKER_IMAGE:-}" image_id="${DEADLINE_DOCKER_IMAGE_ID:-}"
-  # No image in a Conda queue environment session: key the cached venv on the conda environment instead, whose
-  # name (hashname_<channels+packages hash> for NamedCondaEnv AUTOMATIC) changes with the packages it holds.
-  if [ -z "$image" ] && [ -z "$image_id" ] && [ -n "${CONDA_PREFIX:-}" ]; then
-    image="conda:$(basename "$CONDA_PREFIX")"
-  fi
-  local image_key
-  image_key="$(printf '%s' "${image_id:-${image:-unknown}}" | sed 's/^sha256://' | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)"
-
-  local isaac_sim="" base_py=""
-  local candidate="${ISAACSIM_ROOT_PATH:-/isaac-sim}"
-  if [ -f "$candidate/python.sh" ] && [ -f "$candidate/setup_python_env.sh" ]; then
-    isaac_sim="$candidate"
-    pai_isaac_env "$isaac_sim"
-    pai_kit_cache "$isaac_sim" "$image_key"
-    base_py="$isaac_sim/kit/python/bin/python3"
-    export PAI_ISAAC_SIM="$isaac_sim"
-    pai_log "Isaac Sim image: $isaac_sim"
-  else
-    base_py="$(command -v python3 || command -v python || true)"
-    # A Conda queue environment session (the isaacsim / isaaclab conda packages): no image, but the same Isaac Sim,
-    # so apply the headless settings and the customer's license choice, as pai_isaac_env does for the image.
-    if [ -n "$base_py" ] && "$base_py" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("isaacsim") else 1)' 2>/dev/null; then
-      pai_nvidia_license
-      export HEADLESS="${HEADLESS:-1}"
-      export ENABLE_CAMERAS="${ENABLE_CAMERAS:-1}"
-      pai_log "Isaac Sim conda environment: $base_py"
-    fi
-  fi
-
-  # run_step.sh points PAI_REQUIREMENTS_FILE at requirements/<workload>.txt, so
-  # a bundle can carry one requirements set per stage.
-  local req="${PAI_REQUIREMENTS_FILE:-$script_dir/workload_requirements.txt}"
-  if [ ! -s "$req" ]; then
-    pai_log "no workload_requirements.txt: running on the image's own Python"
-    return 0
-  fi
-  if [ -z "$base_py" ] || [ ! -x "$base_py" ]; then
-    echo "ERROR: the image has no python3, so the workload's requirements cannot be installed." >&2
+  local base_py
+  base_py="$(command -v python || true)"
+  if [ -z "$base_py" ]; then
+    echo "ERROR: no python on PATH: run inside the conda queue environment." >&2
     return 70
   fi
+  # Headless settings and the customer's license choice, when the environment has Isaac Sim.
+  if "$base_py" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("isaacsim") else 1)' 2>/dev/null; then
+    pai_nvidia_license
+    # --headless alone gives no cameras; ENABLE_CAMERAS selects the rendering kit.
+    export HEADLESS="${HEADLESS:-1}"
+    export ENABLE_CAMERAS="${ENABLE_CAMERAS:-1}"
+    pai_log "Isaac Sim conda environment: $base_py"
+  fi
+
+  local req="${PAI_REQUIREMENTS_FILE:-}"
+  if [ -z "$req" ] || [ ! -s "$req" ]; then
+    pai_log "no requirements file: running on the conda environment's Python"
+    return 0
+  fi
+  # The venv is keyed on base_py, whose path names the conda environment (its hash changes with its packages).
   local out rc capture
   capture="$(mktemp "${TMPDIR:-/tmp}/pai-setup.XXXXXX")"
   "$base_py" -I "$script_dir/runtime_setup.py" ensure \
-      --root "$PAI_ROOT/envs" --image "$image" --image-id "$image_id" \
-      --python "$base_py" --requirements "$req" --isaac-sim "$isaac_sim" \
+      --root "$PAI_ROOT/envs" --python "$base_py" --requirements "$req" \
       2>&1 | tee "$capture"
   rc="${PIPESTATUS[0]}"
   out="$(tail -1 "$capture")"

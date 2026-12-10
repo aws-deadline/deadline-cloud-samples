@@ -88,5 +88,5 @@ Video recorded alongside a session is not imported yet.
 
 [Quest 3 capture to evaluated GR00T policy](../quest3_to_policy/README.md) runs takes like these
 through retargeting to a humanoid robot, data generation in Isaac Lab, NVIDIA Isaac GR00T fine-tuning and
-evaluation in Isaac Sim, in one job. `scripts/make_sample_sessions.py --task trophy` writes sample
-takes of its task.
+evaluation in Isaac Sim, in one job. Its `scripts/make_sample_sessions.py --task trophy` writes
+sample takes of its task.

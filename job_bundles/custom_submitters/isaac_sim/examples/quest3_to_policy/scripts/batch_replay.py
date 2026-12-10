@@ -1,4 +1,5 @@
-"""Replay MANY planned GR1T2 trophy episodes in ONE Isaac Lab session (augmentation step), verifying each one exactly
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""Replay MANY planned GR1T2 trophy episodes in ONE Isaac Lab session (augmentation and recovery steps), verifying each one exactly
 like replay_gr1t2.py: same scene (replay_gr1t2's config: plain table, kinematic base, hard mimic, friction, ego
 camera), same JointPositionAction, same verify_metrics.compute_verify success criterion.
 
@@ -8,8 +9,8 @@ Entries are named <clip>__s<NN>__<profile>; once a sample (<clip>__s<NN>) seated
 are skipped. Per entry, <output-dir>/<entry>/ holds verify.json, replay_log.npz (compact: no per-link poses) and
 ego_<size>.mp4. batch_summary.json is rewritten after every episode, so a killed session keeps what it finished.
 
-Usage (inside replay_guard.sh):
-  python augment_replay.py --batch-file AUG/CLIP/batch.txt --trophy-dir TROPHY --output-dir AUG/CLIP/replay \
+Usage (inside kit_guard.sh):
+  python batch_replay.py --batch-file AUG/CLIP/batch.txt --trophy-dir TROPHY --output-dir AUG/CLIP/replay \
       [--mimic hard] [--video true] [--video-size 256] [--settle-s 1.5]
 """
 
@@ -32,17 +33,16 @@ ap.add_argument("--video", default="true", choices=["true", "false"])
 ap.add_argument("--video-size", type=int, default=256)
 ap.add_argument("--render-size", type=int, default=640,
                 help="Camera render size, box-downsampled (PIL BOX) to --video-size, exactly as replay_gr1t2.py's "
-                     "640 -> 256 small writer and the GR00T eval. 0 = render natively at --video-size (augfull's "
-                     "augmented episodes were made that way, before this default).")
+                     "640 -> 256 small writer and the GR00T eval.")
 ap.add_argument("--settle-s", type=float, default=1.5)
-ap.add_argument("--max-entries", type=int, default=0, help="Stop after this many episodes (0 = all).")
 ap.add_argument("--aa", default="FXAA", choices=["DLSS", "FXAA", "TAA", "DLAA", "Off"])
+ap.add_argument("--label", default="augment", help="Log prefix and verify.json engine label.")
 ap.add_argument("--warmup-renders", type=int, default=10,
                 help="Renders after each episode reset, before recording (clears the renderer's temporal history).")
 A, REST = ap.parse_known_args()
 ENTRIES = [ln.strip() for ln in Path(A.batch_file).read_text(encoding="utf-8").splitlines() if ln.strip()]
 if not ENTRIES:
-    print("[augment] empty batch: nothing to replay", flush=True)
+    print(f"[{A.label}] empty batch: nothing to replay", flush=True)
     os.makedirs(A.output_dir, exist_ok=True)
     Path(os.path.join(A.output_dir, "batch_summary.json")).write_text(
         json.dumps(dict(entries=[], seated_samples=[])),
@@ -51,18 +51,18 @@ if not ENTRIES:
     os._exit(0)
 
 # replay_gr1t2 parses its own CLI and launches Kit at import: hand it the first entry.
-sys.argv = [os.path.join(HERE, "recovery_dart_replay.py"), "--clip-dir", ENTRIES[0], "--trophy-dir", A.trophy_dir,
+sys.argv = [os.path.join(HERE, "replay_gr1t2.py"), "--clip-dir", ENTRIES[0], "--trophy-dir", A.trophy_dir,
             "--output-dir", A.output_dir, "--mimic", A.mimic, "--video", A.video,
             "--video-size", str(A.video_size), "--small-size", str(A.video_size),
             "--settle-s", str(A.settle_s), "--aa", A.aa] + REST
-import recovery_dart_replay as RG  # noqa: E402  (boots Kit)
+import replay_gr1t2 as RG  # noqa: E402  (boots Kit)
 
 np, torch = RG.np, RG.torch
 from PIL import Image  # noqa: E402
 
 
 def log(msg):
-    print(f"[augment] {msg}", flush=True)
+    print(f"[{A.label}] {msg}", flush=True)
 
 
 def load(entry):
@@ -104,7 +104,7 @@ def main():
     if not want_video:
         cfg.scene.ego_cam = None
     else:
-        cfg.scene.ego_cam.height = cfg.scene.ego_cam.width = A.render_size or A.video_size
+        cfg.scene.ego_cam.height = cfg.scene.ego_cam.width = A.render_size
         cfg.scene.ego_cam.offset.rot = RG.ilc.quat(RG.look_at_quat_world(RG.EGO_EYE, RG.EGO_TARGET))
     log(f"render: {RG.ilc.set_render_settings(cfg, A.aa, cameras=[cfg.scene.ego_cam])}")
     env = RG.ManagerBasedRLEnv(cfg=cfg)
@@ -132,8 +132,6 @@ def main():
         if sample in seated_samples:
             results.append(dict(entry=name, skipped="an earlier profile of this sample seated"))
             continue
-        if A.max_entries and done >= A.max_entries:
-            break
         t0 = time.time()
         d, nm, Q = load(entry)
         if nm != names or abs(float(d["control_hz"]) - hz) > 1e-9 or not np.isfinite(Q).all():
@@ -142,7 +140,7 @@ def main():
         # Episode reset. The entry's cube start becomes the cube's DEFAULT root state before env.reset(), so the
         # reset event (reset_scene_to_default) places it and the reset re-renders show it. Teleporting it after
         # the reset (write_root_pose_to_sim alone) left the previous episode's cube drawn as a ghost in the ego
-        # video for ~2-4 s (aug debug run A1), though physics had it right.
+        # video for ~2-4 s, though physics had it right.
         T_wc = T_wb @ d["cube_start_base"]
         qw = RG.mat_to_quat_wxyz(T_wc[:3, :3])
         origin = env.scene.env_origins[0]
@@ -158,7 +156,7 @@ def main():
         env.scene.write_data_to_sim()
         env.sim.forward()
         # The RTX renderer's temporal accumulation keeps a translucent copy of the previous episode's cube for
-        # ~60 frames after a teleport (aug debug runs A1/A2: physics right, video ghosted). Render it out first.
+        # ~60 frames after a teleport (physics right, video ghosted). Render it out first.
         if want_video:
             for _ in range(A.warmup_renders):
                 env.sim.render()
@@ -192,12 +190,12 @@ def main():
                     **{k: np.array(v) for k, v in rec.items()})
         res = RG.vm.compute_verify(log_, geom, float(d["table_top_z_world"]), stride=2)
         meta = json.loads(str(d["meta"])) if "meta" in d else {}
-        res.update(clip=name, engine="isaaclab (augment batch)", control_hz=hz, settle_s=A.settle_s,
+        res.update(clip=name, engine=f"isaaclab ({A.label} batch)", control_hz=hz, settle_s=A.settle_s,
                    trajectory_steps=len(Q), video_ok=bool(video_ok), video_frames=frames,
                    videos=[f"ego_{A.video_size}.mp4"] if video_ok else [],
-                   camera=dict(prim="EgoCam", sizes=[A.render_size or A.video_size, A.video_size]),
+                   camera=dict(prim="EgoCam", sizes=[A.render_size, A.video_size]),
                    scene=dict(table="static box 2.474 x 0.762, top 0.994 m (packing table footprint), no props",
-                              base="kinematic (Stage A stationary)",
+                              base="kinematic (stationary)",
                               friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5", antialiasing=A.aa,
                               base_friction=RG.base_friction_desc(),
                               mimic=(f"hard ({RG.MIMIC_EDITS['joints']} joints)" if A.mimic == "hard" else "usd")),

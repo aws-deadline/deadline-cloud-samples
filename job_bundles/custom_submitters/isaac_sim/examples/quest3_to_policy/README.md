@@ -30,7 +30,7 @@ episode's MP4 and robot trajectory, the fine-tuned checkpoint, per-episode evalu
 * Fan-out where the work is parallel: one task per take, per clip, per recovery shard and per
   evaluation shard, on GPU and CPU workers in the same job.
 * Isaac Lab 3.0 and Isaac Sim 6.2 from the `isaaclab` conda package in Deadline Cloud's managed
-  `deadline-cloud-v2` channel, with no container image.
+  `deadline-cloud-v2` channel.
 * Licenses that you accept, never the job: two parameters that default to `false` gate every step
   that starts Isaac Sim or uses the GR00T model.
 * An optional Hugging Face token read from AWS Secrets Manager on the worker and redacted in logs.
@@ -63,10 +63,9 @@ The GR00T inputs are downloaded on the worker by `scripts/gr00t_fetch.py`, only 
 and Evaluate steps and only after the license check passes:
 
 * the model checkpoint, `Gr00tModelId` at `Gr00tModelRevision`, from Hugging Face;
-* the VLM backbone's config and tokenizer files (no weights), `Gr00tBackboneConfigId`. GR00T
-  N1.7's backbone is `nvidia/Cosmos-Reason2-2B`, a gated repository post-trained from
-  `Qwen/Qwen3-VL-2B-Instruct`. Every backbone weight comes from the GR00T checkpoint, so the
-  default reads the ungated Qwen config files in its place;
+* the VLM backbone's config and tokenizer files (no weights), `Gr00tBackboneConfigId`: the ungated
+  `Qwen/Qwen3-VL-2B-Instruct` stands in for the gated `nvidia/Cosmos-Reason2-2B`, because every
+  backbone weight comes from the GR00T checkpoint;
 * the Isaac-GR00T source at `IsaacGr00tCommit`, from GitHub.
 
 Training and evaluation then run with the Hugging Face Hub offline. The fine-tuned checkpoint holds
@@ -155,7 +154,7 @@ such failures are rare. For a better policy, record more takes and scale up the 
 
 | Parameter | Quick run (default) | Full run |
 |---|---|---|
-| `annotate_NumClips`, `augment_NumClips` | 4 | 48 |
+| `NumClips` | 4 | 48 |
 | `augment_AugSamplesPerClip` | 2 | 28 |
 | `recovery_DartShards` | 2 | 40 |
 | `recovery_DartReachPerSource`, `recovery_DartCarryPerSource` | 1, 1 | 3, 4 |
@@ -171,7 +170,7 @@ The full-run fine-tune takes several hours on one L4 GPU.
 
 Record takes with the [Quest 3 hand ingest](../quest3_hand_ingest/README.md) example's
 `quest-capture` format, then set **Sessions folder** (`annotate_SessionsDir`) to the folder that
-holds them and `annotate_NumClips` and `augment_NumClips` to the number of takes. For this task:
+holds them and `NumClips` to the number of takes. For this task:
 
 * Calibrate the task frame to the trophy base: origin at the bottom center of the base, +X to
   your right, +Y away from you, +Z up.
@@ -194,9 +193,9 @@ ones you are most likely to change:
 |---|---|---|
 | `OutputDir` | | New folder with one file in it. Receives every step's outputs. |
 | `annotate_SessionsDir` | empty | Your takes. Empty uses synthetic takes. |
-| `annotate_NumClips`, `augment_NumClips` | 4 | Takes to process |
+| `NumClips` | 4 | Takes to process |
 | `train_MaxSteps` | 1500 | Fine-tune optimizer steps |
-| `train_TuneBackbone` | `none` | Also fine-tune vision layers (needs a 45 GB GPU, see `train_GpuMemoryMiB`) |
+| `train_TuneBackbone` | `none` | `visual` or `visual+top4` also fine-tunes vision layers (needs a 45 GB GPU, see `train_GpuMemoryMiB`) |
 | `evaluate_NumScenarioShards`, `evaluate_NumSeeds`, `evaluate_EpisodesPerShard` | 2, 1, 3 | Evaluation size |
 | `Gr00tModelId`, `Gr00tModelRevision` | `nvidia/GR00T-N1.7-3B` at a pinned commit | Base model |
 | `HuggingFaceTokenSecret` | empty | Optional Secrets Manager secret with a Hugging Face token |
@@ -216,7 +215,7 @@ Under `OutputDir`:
 | `evaluate/` | `eval_summary.json` and `eval_results/` (episode CSV and videos) |
 | `report/` | `report/report.html`, with the evaluation videos it shows |
 
-Each step also writes `logs/` and `_harness/` (per-phase timing and status) in its folder.
+Each step also writes `logs/` (one log per phase) in its folder.
 
 ## Security, cost, and cleanup
 
@@ -224,7 +223,8 @@ Each step also writes `logs/` and `_harness/` (per-phase timing and status) in i
   store it in AWS Secrets Manager as plain text or as JSON with an `HF_TOKEN` or `token` key, and set
   `HuggingFaceTokenSecret` to the secret's name or ARN. A job environment reads it with the queue
   role and exports it as `HF_TOKEN` with `openjd_redacted_env`, so it's redacted in the session
-  logs. Other processes on the worker can still read it. Only the download commands receive it.
+  logs. Only the fine-tune and evaluate steps read it, and each unsets it after its download.
+  Other processes on the worker can still read it while the download runs.
   Allow the queue role to read the secret:
 
   ```json
@@ -236,8 +236,8 @@ Each step also writes `logs/` and `_harness/` (per-phase timing and status) in i
   ```
 
   For a secret encrypted with a customer managed key, also allow `kms:Decrypt` on that key.
-* **Downloads.** Each download is pinned: robot files by SHA-256, Python packages by version or
-  hash, the models and Isaac-GR00T by commit.
+* **Downloads.** Each download is pinned: robot files, tarballs and wheel URLs by SHA-256, other
+  Python packages by version, the models and Isaac-GR00T by commit.
 * **Cost.** The GPU steps are billed per worker-second. The quick run uses a few GPU workers for
   part of the job. The full run uses many more GPU hours, mostly in data generation, fine-tuning
   and evaluation. Set the fleet's maximum worker count to cap spend, and scale the fleet's
@@ -256,7 +256,9 @@ Each step also writes `logs/` and `_harness/` (per-phase timing and status) in i
 | `No space left on device` | A disk-heavy step used `/tmp` (a 16 GiB in-memory file system on service-managed workers). The job points `TMPDIR` and caches at disk. Check custom changes for hard-coded `/tmp` paths. |
 | Fine-tune dies with `Bus error` in a DataLoader worker | Worker memory below 64 GiB |
 | Validate in Simulation doesn't keep any clips (`"seated_stays": false` in `augment/replay_variants/<clip>/*/verify.json`) | Your takes don't reach the cube or the socket in the task frame. Check the calibration and the `scene.json` spots. |
-| Evaluate fails with a sim-settings parity error | `evaluate_RenderAA` or the physics settings differ from the training data's `meta/simulation.json`. |
+| Evaluate fails with a sim-settings parity error | The training data's `meta/simulation.json` differs from the evaluation's settings. Evaluate always uses the default `Sim_BaseFriction` and `Sim_Mimic`, and `evaluate_SimSettingsFile` may come from another run. |
+| The policy scores 0% | Run Evaluate with `evaluate_Mode=teacher_forced` and `evaluate_DiagnosticDir` set to the training clips (`augment/retarget/`). If those clips don't seat either, the simulator doesn't reproduce the data. |
+| A GPU step fails with `ERROR_DEVICE_LOST` (exit 75) | Isaac Sim lost the GPU. The task fails, and Deadline Cloud's task retries rerun it. |
 
 Each step writes `logs/<phase>.log` under its output folder, and the session logs in Deadline Cloud
 Monitor show every command.

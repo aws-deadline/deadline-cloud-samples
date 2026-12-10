@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Replay one retargeted GR1T2 trophy clip (gr1t2.npz) in Isaac Lab 2.3.2 or 3.0, headless, and verify the seat.
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""Replay one retargeted GR1T2 trophy clip (gr1t2.npz) in Isaac Lab 3.0, headless, and verify the seat.
 
 Scene = Isaac-PickPlace-GR1T2-Abs-v0's (isaaclab_tasks v2.3.2 pickplace_gr1t2_env_cfg.py): the packing table at
 (0, 0.55, 0), GR1T2_HIGH_PD_CFG at (0, 0, 0.93) yawed +90 deg, ground plane, dome light, sim dt 1/120 with
@@ -31,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import video_policy as vp  # noqa: E402
-import evaluate_gr00t_verify_metrics as vm  # noqa: E402
+import verify_metrics as vm  # noqa: E402
 
 
 def parse_args():
@@ -45,10 +46,6 @@ def parse_args():
     p.add_argument("--video", default="true", choices=["true", "false"])
     p.add_argument("--video-size", type=int, default=640)
     p.add_argument("--small-size", type=int, default=256)
-    p.add_argument("--grasp-only", action="store_true",
-                   help="Grasp test: play the clip only through its lift phase, then hold --hold-s with the cube "
-                        "expected in hand (scores grasp_held_fraction and finger contacts; the seat is not tried).")
-    p.add_argument("--hold-s", type=float, default=2.0)
     p.add_argument("--mimic", default="hard", choices=["hard", "usd"],
                    help="hard: make the finger mimic joints rigid couplings (naturalFrequency = dampingRatio = 0, "
                         "PhysX's hard-constraint setting), as the Fourier hand's linkage is. usd: keep the asset's "
@@ -62,8 +59,6 @@ def parse_args():
                         "'min' makes every cube-base contact use it, while cube-finger contacts keep their own friction. "
                         "The asset's PLA (0.6/0.5, average) with the cube's 0.9/0.8 gave about 0.75 and a +-3 mm "
                         "capture window. 'usd' keeps the asset's material.")
-    p.add_argument("--metric-stride", type=int, default=2,
-                   help="Score penetrations on every Nth step (the seat is scored on every step).")
     AppLauncher.add_app_launcher_args(p)
     return p.parse_args()
 
@@ -72,7 +67,7 @@ ARGS = parse_args()
 ARGS.headless = True
 ARGS.enable_cameras = ARGS.video == "true"
 # Isaac Lab 3.0's AppLauncher reads a "video" launcher setting (MoviePy recording) from the namespace it
-# gets, which this script's own --video option would trigger. Isaac Lab 2.x ignores the key.
+# gets, which this script's own --video option would trigger.
 app_launcher = AppLauncher(argparse.Namespace(**{k: v for k, v in vars(ARGS).items() if k != "video"}))
 simulation_app = app_launcher.app
 
@@ -98,7 +93,7 @@ from isaaclab.utils import configclass  # noqa: E402
 
 from isaaclab_assets.robots.fourier import GR1T2_HIGH_PD_CFG  # noqa: E402
 
-import isaaclab_compat as ilc  # noqa: E402  (Isaac Lab 2.x / 3.0 quaternion order, data access, render cfg)
+import isaaclab_compat as ilc  # noqa: E402  (Isaac Lab 3.0 quaternion order, data access, render cfg)
 from mp4_writer import Mp4Writer, write_png  # noqa: E402
 
 
@@ -182,7 +177,7 @@ def sim_pose_to_T(pose_w, i=0):
 RIGID = dict(solver_position_iteration_count=16, solver_velocity_iteration_count=4,
              max_depenetration_velocity=0.5)
 TABLE_TOP_Z = 0.994
-# Stage A: the base is stationary (kinematic, sitting on the table); contacts with it are still scored.
+# The base is stationary (kinematic, sitting on the table); contacts with it are still scored.
 BASE_RIGID = dict(RIGID, kinematic_enabled=True)
 # Ego camera like GR00T's GR1 ego view: at the head, looking down at the table workspace in front of the robot
 # (look-at, world frame, robot root at the origin facing +Y). Square, ~80 deg horizontal FOV.
@@ -193,13 +188,12 @@ EGO_FOCAL_MM = 12.5
 
 def look_at_quat_world(eye, target):
     """wxyz for Isaac Lab's "world" camera convention (+X forward, +Z up)."""
-    import numpy as _np
-    x = _np.asarray(target, float) - _np.asarray(eye, float)
-    x /= _np.linalg.norm(x)
-    y = _np.cross([0.0, 0.0, 1.0], x)
-    y /= _np.linalg.norm(y)
-    z = _np.cross(x, y)
-    return mat_to_quat_wxyz(_np.column_stack([x, y, z]))
+    x = np.asarray(target, float) - np.asarray(eye, float)
+    x /= np.linalg.norm(x)
+    y = np.cross([0.0, 0.0, 1.0], x)
+    y /= np.linalg.norm(y)
+    z = np.cross(x, y)
+    return mat_to_quat_wxyz(np.column_stack([x, y, z]))
 COLLISION = dict(contact_offset=0.002, rest_offset=0.0)
 
 
@@ -229,7 +223,6 @@ class TrophySceneCfg(InteractiveSceneCfg):
     )
     robot: ArticulationCfg = GR1T2_HIGH_PD_CFG.replace(
         prim_path="/World/envs/env_.*/Robot",
-        spawn=GR1T2_HIGH_PD_CFG.spawn.replace(usd_path=ilc.isaac_asset(GR1T2_HIGH_PD_CFG.spawn.usd_path)),
         init_state=ArticulationCfg.InitialStateCfg(pos=(0, 0, 0.93), rot=ilc.quat((0.7071, 0, 0, 0.7071)),
                                                    joint_pos={".*": 0.0}, joint_vel={".*": 0.0}),
     )
@@ -345,11 +338,6 @@ def main():
         return 2
     hz = float(d["control_hz"])
     phase_arr, held_arr = d["phase"].copy(), d["expect_held"].copy()
-    if args.grasp_only:
-        lift = list(d["phase_names"]).index("lift")
-        k_end = int(np.flatnonzero(phase_arr == lift)[-1]) + 1
-        Q, phase_arr, held_arr = Q[:k_end], phase_arr[:k_end], held_arr[:k_end]
-        args.settle_s = args.hold_s
     geom = vm.load_geometry(os.path.join(args.trophy_dir, "hulls.npz"))
 
     # trophy parts, spawned at their planned world poses
@@ -448,19 +436,19 @@ def main():
 
     nq = len(Q)
     ph = np.concatenate([phase_arr, np.full(n_settle, phase_arr[-1])])
-    eh = np.concatenate([held_arr, np.full(n_settle, bool(args.grasp_only))])
+    eh = np.concatenate([held_arr, np.full(n_settle, False)])
     replay = dict(t=np.arange(steps) / hz, link_names=np.array(link_names), phase=ph, expect_held=eh,
                   **{k: np.array(v) for k, v in rec.items()})
     np.savez_compressed(os.path.join(out, "replay_log.npz"), **replay)
-    res = vm.compute_verify(replay, geom, float(d["table_top_z_world"]), stride=args.metric_stride)
-    res.update(clip=clip, engine="isaaclab", grasp_only=bool(args.grasp_only), control_hz=hz, settle_s=args.settle_s, trajectory_steps=nq,
+    res = vm.compute_verify(replay, geom, float(d["table_top_z_world"]), stride=2)  # penetrations on every 2nd step; the seat on every step
+    res.update(clip=clip, engine="isaaclab", control_hz=hz, settle_s=args.settle_s, trajectory_steps=nq,
                video_status=video_status, video_error=video_error,
                videos=[f"ego_{args.video_size}.mp4", f"ego_{args.small_size}.mp4"] if video_ok else [],
                camera=dict(prim="EgoCam", eye=list(EGO_EYE), target=list(EGO_TARGET),
                            rot_wxyz_world=list(look_at_quat_world(EGO_EYE, EGO_TARGET)), focal_length_mm=EGO_FOCAL_MM,
                            horizontal_aperture_mm=20.955, sizes=[args.video_size, args.small_size]),
                scene=dict(table="static box 2.474 x 0.762, top 0.994 m (packing table footprint), no props",
-                          base="kinematic (Stage A stationary)", friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5",
+                          base="kinematic (stationary)", friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5",
                           antialiasing=args.aa, base_friction=base_friction_desc(),
                           mimic=(f"hard ({MIMIC_EDITS['joints']} joints)" if args.mimic == "hard" else
                                  "usd compliant (naturalFrequency 17184, dampingRatio 558)")),
@@ -497,22 +485,16 @@ def versions():
         v["isaaclab"] = getattr(isaaclab, "__version__", None)
     except Exception:  # noqa: BLE001
         pass
-    for f in ("/isaac-sim/VERSION",):
-        if os.path.isfile(f):
-            v["isaacsim"] = Path(f).read_text(encoding="utf-8").strip()
-    if "isaacsim" not in v:   # pip / conda installs have no /isaac-sim/VERSION
-        try:
-            import importlib.metadata
-            v["isaacsim"] = importlib.metadata.version("isaacsim")
-        except Exception:  # noqa: BLE001
-            pass
-    v["image"] = os.environ.get("DEADLINE_DOCKER_IMAGE")
+    try:
+        import importlib.metadata
+        v["isaacsim"] = importlib.metadata.version("isaacsim")
+    except Exception:  # noqa: BLE001
+        pass
     return v
 
 
 if __name__ == "__main__":
-    # Same exit discipline as the shared render_rollout.py: Kit keeps non-daemon threads alive and
-    # simulation_app.close() does not return, so flush and os._exit() with main()'s code.
+    # Kit keeps non-daemon threads alive and simulation_app.close() does not return, so flush and os._exit() with main()'s code.
     _code = 1
     try:
         _code = main() or 0

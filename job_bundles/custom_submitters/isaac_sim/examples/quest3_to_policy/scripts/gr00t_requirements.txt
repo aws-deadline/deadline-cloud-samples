@@ -1,7 +1,7 @@
 # GR00T N1.7 environment (format: runtime_setup.py). Built by gr00t_run.sh with runtime_setup.py on the
-# python-build-standalone CPython 3.12 that isaac_requirements.txt unpacks (Isaac-GR00T needs >=3.12,<3.13;
-# Isaac Sim 5.1.0's python is 3.11). One venv per (image, python, this file) on the fleet's persistent volume,
-# shared by the fine-tune and evaluate bundles.
+# python-build-standalone CPython 3.12 that requirements/gr00t_tools.txt unpacks (Isaac-GR00T needs
+# >=3.12,<3.13 and torch 2.9, apart from the isaaclab environment's torch). One venv per (python, this file) on
+# the fleet's persistent volume, shared by the fine-tune and evaluate steps.
 #
 # Pins: `uv export --frozen --no-dev` of Isaac-GR00T 1b4a642's uv.lock (linux x86_64), minus deepspeed (multi-GPU
 # only, builds against torch), tensorrt/onnx (deployment only). torch / torchvision / triton from PyPI: their
@@ -11,7 +11,7 @@ torch==2.9.0
 torchvision==0.24.0
 triton==3.5.0
 torchcodec==0.8.0
-flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl#sha256=4e2f9e39313266b1544b68138b15b91ee6221eccf14f7902b7c6620351340810
 cffi==2.0.0
 pycparser==3.0
 absl-py==2.4.0

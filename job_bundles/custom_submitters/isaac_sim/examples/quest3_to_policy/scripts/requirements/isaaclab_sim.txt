@@ -1,10 +1,8 @@
-# Runtime layer requirements for recovery_dart on the isaaclab 3.0 conda package (Isaac Lab 3.0, Isaac Sim 6.2). run_step.sh
-# uses this file instead of requirements/recovery_dart.txt when the environment's isaaclab is 3.x.
+# Runtime layer requirements (format: runtime_setup.py) for the augment_mimicgen and recovery_dart steps, on top of
+# the isaaclab 3.0 conda package (Isaac Lab 3.0, Isaac Sim 6.2).
 #
 # The package already provides pin-pink 3.3.0, mujoco 3.12.0, trimesh, pyyaml, scipy, cv2 4.14 (numpy 2),
-# numpy 2.5, torch 2.11, huggingface-hub 1.16 and imageio, so only what it lacks is listed. The 2.3.2-image pins
-# (pin-pink 3.1.0, mujoco 3.3.7, opencv <4.11, pyarrow <24 for numpy 1.26) would shadow those in the venv.
-# No --apt lines: SMF workers run Amazon Linux 2023, and headless Kit ran there without the X11 packages.
+# numpy 2.5, torch 2.11, huggingface-hub 1.16 and imageio, so only what it lacks is listed.
 #
 # Step 2 (retarget): dex-retargeting 0.4.6 requires numpy<2; 0.5.0 is Isaac Lab 3.0's own teleop pin.
 dex-retargeting==0.5.0
@@ -18,7 +16,7 @@ av>=15.0.0,<16.0.0
 # 0.26 removed. torchcodec 0.11 is the release for torch 2.11 (FFmpeg 4-8; the queue environment pins conda's ffmpeg
 # to 7). The CPU build: the PyPI wheel links CUDA 13 NPP (libnppicc.so.13), which the package doesn't ship, and
 # LeRobot only decodes on the CPU here.
-torchcodec @ https://download.pytorch.org/whl/cpu/torchcodec-0.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
+torchcodec @ https://download.pytorch.org/whl/cpu/torchcodec-0.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=fa759203e1f88aeba7d31493bf5c2969eb97d551a0ab38a18d20155e60f9db16
 jsonlines>=4.0.0,<5.0.0
 draccus==0.10.0
 deepdiff>=7.0.1,<9.0.0

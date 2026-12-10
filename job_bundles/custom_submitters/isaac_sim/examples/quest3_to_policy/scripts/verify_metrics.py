@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Seat / grasp / penetration metrics for a GR1T2 trophy replay. numpy only, no Isaac imports, so the same code
-scores an Isaac Lab replay (replay_gr1t2.py) and the local MuJoCo sanity replay, and can be tested offline.
+scores every Isaac Lab replay (replay_gr1t2.py, batch_replay.py) and evaluation, and can be tested offline.
 
 A replay log is a dict of arrays (all poses 4x4, world frame), N = recorded control steps:
     t (N,), T_cube (N,4,4), T_base (N,4,4), T_rhand (N,4,4) right_hand_pitch_link,
     link_names (L,), T_links (N,L,4,4) hand links, q_target (N,J), q_actual (N,J), phase (N,), expect_held (N,)
-Geometry (hulls.npz, written by scripts/retarget_build_bundle.py):
+Geometry (trophy_scene/hulls.npz):
     base_hull_{i}_planes (F,4) outward unit normals n and offsets b (n.x <= b inside), base frame
     link_hull_<link> (V,3) collision-hull vertices in the link frame
     cube_edge, rest_T_base_cube (4,4)

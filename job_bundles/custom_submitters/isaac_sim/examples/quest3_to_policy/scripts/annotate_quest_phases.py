@@ -2,16 +2,15 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """annotate_quest step 2: rule-based phase labels and per-episode QC for one session.
 
-Adapted from a video hand-pose annotator. Changes, all marked
-"annotate_quest:": the frame clock comes from the importer's timeline (a session may have no video);
---depth-correction defaults to off (headset joints are metric, so the video ray rescale is a
-diagnostic only); intrinsics are optional (overlays fall back to a virtual camera on a blank frame, object
-yaw needs the video); the scene, hand and task may also come from the session header.
+The frame clock comes from the importer's timeline (a session may have no video). Headset joints are
+metric, so they are used unchanged; the video ray rescale is reported as a diagnostic only. Intrinsics are
+optional: overlays fall back to a virtual camera on a blank frame, and object yaw needs the video. The scene,
+hand and task may also come from the session header.
 
     annotate_quest_phases.py --clips-dir D --index N --output-dir OUT [--intrinsics F] [--scene F]
         [--annotators LIST] [--hand right] [--grasp-closure-mm 6] [--release-opening-mm 6]
         [--max-out-of-view 0.3] [--min-tracking-confidence 0.5] [--min-camera-coverage 0.7]
-        [--min-quality 0.4] [--depth-correction off|anchors]
+        [--min-quality 0.4]
 
 Reads step 1 (annotate_quest_import.py): OUT/annotations/{hands,camera,quest}/<clip>/.
 
@@ -19,10 +18,9 @@ Rule sets (chosen per clip, recorded as ``rules``):
 
 ``pick_place``
     A scene file (``scene.json``) gives the object and target, and the clip has a camera pose. The
-    trophy pipeline's build_demos.py rules, with the geometry taken from the scene file: grasp = the
+    trophy pick-and-place rules, with the geometry taken from the scene file: grasp = the
     lowest pinch point between thumb-index closure onset (10 %) and 80 % closure on the first pinch
-    pass at the object; release = onset of the last opening before the hand leaves the target; depth
-    corrected along camera rays at both anchors (monocular video depth runs short); object start yaw
+    pass at the object; release = onset of the last opening before the hand leaves the target; object start yaw
     from the image (cubes); seat symmetry resolved from the in-hand rotation. Writes a demo.npz in
     the trophy demo.npz format the retarget step reads.
 ``aperture``
@@ -57,11 +55,10 @@ import numpy as np  # noqa: E402
 PHASES = ["approach", "hold", "retreat"]
 RULES_VERSION = "1"
 
-# pick_place defaults (trophy build_demos.py); a scene file may override the first three.
-NEAR_RAY_M = 0.030        # pinch ray must pass within this of the object / target centre
+# pick_place defaults (the trophy task); a scene file may override the first three.
+NEAR_RAY_M = 0.030        # pinch ray must pass within this of the object / target center
 NEAR_3D_M = 0.100         # and the raw 3D pinch within this (gates out far passes along the same ray)
 REST_M = 0.03             # wrist within this of its start/end rest position = not active
-FINGER_HALF_M = 0.008     # fingertip joint height above the table when the hand lies flat
 INVALID_FRAC_MAX = 0.30
 
 
@@ -164,7 +161,7 @@ def root_consistency(kp21_cam, R0, valid):
 
 
 def find_grasp(ap, near, z, closure_min):
-    """trophy build_demos.find_grasp: first near-object pass with a thumb-index closure."""
+    """First near-object pass with a thumb-index closure."""
     why = {"reason": "pinch never passes the object"}
     for a, b in segments(near):
         lo, hi = max(0, a - 5), min(len(ap), b + 9)
@@ -187,7 +184,7 @@ def find_grasp(ap, near, z, closure_min):
 
 
 def find_release(ap, near, g, fps, opening_min):
-    """trophy build_demos.find_release: onset of the last opening before the hand departs the target."""
+    """Onset of the last opening before the hand departs the target."""
     segs = [s for s in segments(near, gap=4, min_len=5) if s[1] > g + fps // 2]
     if not segs:
         return None, {"reason": "pinch never dwells at the target after the grasp"}
@@ -278,7 +275,7 @@ def load_scene(path):
 
 
 def object_start(scene, clip):
-    """Object centre in the world frame at the start, from the scene file (by clip name or regex key)."""
+    """Object center in the world frame at the start, from the scene file (by clip name or regex key)."""
     xy = scene["start_by_clip"].get(clip)
     if xy is None and scene["start_regex"]:
         m = re.search(scene["start_regex"], clip)
@@ -306,7 +303,7 @@ def rectify_plane(img, T_wc, cam, center_xy, z, half_m=0.06, px_per_mm=4):
 
 
 def fit_top_square(rect, px_per_mm, edge_mm, search_mm=8.0):
-    """Yaw (deg, [-45,45)) of a square top face in a rectified top-down view (trophy demo_common)."""
+    """Yaw (deg, [-45,45)) of a square top face in a rectified top-down view."""
     import cv2
 
     g = cv2.GaussianBlur(cv2.cvtColor(rect, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 1.0)
@@ -367,10 +364,10 @@ def estimate_yaw(video, T, cam, start, edge, frames=(0, 5, 10)):
 
 
 def pick_place(ctx):
-    """trophy build_demos.process with the geometry from the scene file. Returns (info, demo data or None)."""
+    """The pick_place rules with the geometry from the scene file. Returns (info, demo data or None)."""
     from scipy.spatial.transform import Rotation as Rot
 
-    clip, t, n, fps, T, cam_ok, scene = ctx["clip"], ctx["t"], ctx["n"], ctx["fps"], ctx["T"], ctx["cam_ok"], ctx["scene"]
+    clip, t, n, fps, T, scene = ctx["clip"], ctx["t"], ctx["n"], ctx["fps"], ctx["T"], ctx["scene"]
     act, other = ctx["hand"], ctx["other"]
     hands = ctx["hands"]
     flags = []
@@ -404,30 +401,16 @@ def pick_place(ctx):
 
     s_g = scale_to(pinch_c[g], cube_c[g])
     s_r = scale_to(pinch_c[rel], seat_c[rel])
-    w = np.clip((np.arange(n) - g) / max(1, rel - g), 0, 1)
-    s_act = (1 - w) * s_g + w * s_r
     jl = fill_nan_rows(hands[other]["j"])
-    vl = hands[other]["valid"]
     tips = [4, 9, 14, 19, 24]
 
     def tipz(jc, s):
         return common.to_world(T, jc * s[:, None, None])[:, tips, 2].min(1)
 
-    depth_on = ctx.get("depth_correction", "anchors") == "anchors"  # annotate_quest: metric joints, off by default
+    # Headset joints are metric: no depth correction. The anchors' ray scale is reported as a calibration check.
     info["anchorRayScale"] = {"grasp": round(s_g, 3), "release": round(s_r, 3)}
-    if not depth_on:
-        s_act = np.ones(n)
-        s_other_c, other_src = 1.0, "none (depth correction off)"
-    elif vl.sum() >= 10:
-        cz = T[:, 2, 3]
-        dz = np.einsum("nj,ntj->nt", T[:, 2, :3], jl[:, tips])
-        lowest = np.argmin(cz[:, None] + dz, axis=1)
-        s_frame = (FINGER_HALF_M - cz) / dz[np.arange(n), lowest]
-        s_other_c = float(np.median(s_frame[vl]))
-        other_src = "table_contact"
-    else:
-        s_other_c = 0.5 * (s_g + s_r)
-        other_src = "mean_of_%s_anchors" % act
+    s_act = np.ones(n)
+    s_other_c, other_src = 1.0, "none (depth correction off)"
     s_other = np.full(n, s_other_c)
     rest_tip = float(np.median(tipz(jr, s_act)[:max(5, gi.get("onset", g) - 20)]))
 
@@ -463,11 +446,7 @@ def pick_place(ctx):
         flags.append("%s_off_frame_active>30%%" % other)
     if inv_contact > 0:
         flags.append("%s_invalid_near_contact_%.0f%%" % (act, inv_contact * 100))
-    for name, s in (("grasp", s_g), ("release", s_r)):
-        if depth_on and not 0.75 <= s <= 1.35:
-            flags.append("depth_scale_%s_out_of_range" % name)
-    if not depth_on:
-        s_g = s_r = 1.0
+    s_g = s_r = 1.0
     tipsz = kp[act]["js"][:, [common.THUMB_TIP, common.INDEX_TIP], 2].mean(1)
     lift = np.flatnonzero(tipsz[g:] > tipsz[g] + 0.03)
     lift_f = int(g + lift[0]) if len(lift) else None
@@ -476,7 +455,7 @@ def pick_place(ctx):
 
     yaw, spread, contrast = 0.0, 0.0, 0.0
     yaw_ok = False
-    # annotate_quest: object yaw needs real video frames and real intrinsics.
+    # Object yaw needs real video frames and real intrinsics.
     if scene["shape"] == "cube" and scene["edge"] > 0 and ctx["video"] and not ctx["cam"].virtual:
         yaw, spread, contrast = estimate_yaw(ctx["video"], T, ctx["cam"], cube_c_s, scene["edge"])
         yaw_ok = contrast >= 3.0 and spread <= 3.0
@@ -503,7 +482,7 @@ def pick_place(ctx):
     if ang[best] > 30:
         flags.append("seat_inhand_residual>30deg")
 
-    hard = ("wrist_off_frame_active", "depth_scale_", "no_")
+    hard = ("wrist_off_frame_active", "no_")
     reasons = [f for f in flags if f.startswith(hard)]
     diags = np.array([[sx, sy, 1] for sx in (1, -1) for sy in (1, -1)]) / np.sqrt(3)
     up_body = R_inhand.T @ [0, 0, 1]
@@ -514,7 +493,7 @@ def pick_place(ctx):
         closureOnsetFrame=gi["onset"], liftFrame=lift_f,
         depthScale={"grasp": round(s_g, 3), "release": round(s_r, 3), other: round(s_other_c, 3),
                     "%sSource" % other: other_src, "%sRestFingertipZmm" % act: round(rest_tip * 1000, 1),
-                    "mode": ctx.get("depth_correction", "anchors")},
+                    "mode": "off"},
         rawAnchorErrorMm={"grasp": round(float(d_s[g]) * 1000, 1), "release": round(float(d_b[rel]) * 1000, 1),
                           "graspRayMiss": round(float(miss_s[g]) * 1000, 1),
                           "releaseRayMiss": round(float(miss_b[rel]) * 1000, 1)},
@@ -581,8 +560,7 @@ def quality(ctx, info, args):
     sl = slice(a0, a1 + 1)
     h = ctx["hands"][ctx["hand"]]
     present = h["present"][sl]
-    in_view = present & ~h["qc_bad"][sl]
-    oov = float(1 - in_view.mean()) if in_view.size else 1.0
+    oov = float(1 - present.mean()) if present.size else 1.0
     conf = float(h["confidence"][sl][present].mean()) if present.any() else 0.0
     cam_cov = float(ctx["cam_ok"][sl].mean()) if ctx["camera_used"] else None
     score = conf * (1 - oov) * (cam_cov if cam_cov is not None else 1.0)
@@ -604,7 +582,6 @@ def quality(ctx, info, args):
         "tracking_confidence": round(conf, 4),
         "out_of_view_fraction": round(oov, 4),
         "camera_pose_coverage": round(cam_cov, 4) if cam_cov is not None else None,
-        "hand_qc_flags": h["qc_counts"],
         "window": [int(a0), int(a1)],
         "rejected": bool(reasons),
         "reject_reasons": reasons,
@@ -739,13 +716,12 @@ def main(argv=None):
     ap.add_argument("--min-tracking-confidence", type=float, default=0.5)
     ap.add_argument("--min-camera-coverage", type=float, default=0.7)
     ap.add_argument("--min-quality", type=float, default=0.4)
-    ap.add_argument("--depth-correction", default="off", choices=["off", "anchors"])
     a = ap.parse_args(argv)
     try:
         annotators = common.parse_annotators(a.annotators)
         clip = a.clip or common.clip_for_index(a.clips_dir, a.index)[0]
         video = common.video_for(a.clips_dir, clip)
-        # annotate_quest: intrinsics are optional (a virtual camera draws the overlay on blank frames).
+        # Intrinsics are optional (a virtual camera draws the overlay on blank frames).
         intr = common.intrinsics_for(a.intrinsics, a.clips_dir, clip) if video else ""
         cam = common.Camera(intr) if intr else common.Camera(common.virtual_intrinsics())
         scene_path = common.resolve_file(a.scene, a.clips_dir, "scene.json")
@@ -757,7 +733,7 @@ def main(argv=None):
     except common.InputError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
-    # annotate_quest: the frame clock is the importer's timeline (video frames, or a resampled grid).
+    # The frame clock is the importer's timeline (video frames, or a resampled grid).
     vi = timeline["video_info"]
     n = int(timeline["frames"])
     t = np.load(os.path.join(tl_dir, "timeline.npz"))["t"]
@@ -771,27 +747,24 @@ def main(argv=None):
 
     hand_dir = os.path.join(a.output_dir, "annotations", "hands", clip)
     cam_dir = os.path.join(a.output_dir, "annotations", "camera", clip)
-    T = np.tile(np.eye(4), (n, 1, 1))
-    cam_ok = np.zeros(n, bool)
-    camera_used = False
-    cam_npz = os.path.join(cam_dir, "camera.npz")
-    if "camera_pose" in annotators and os.path.isfile(cam_npz):
-        z = np.load(cam_npz)
-        m = min(n, len(z["valid"]))
-        T[:m] = z["T_world_camera"][:m]
-        cam_ok[:m] = z["valid"][:m]
-        camera_used = True
-    hands = {}
-    for side in ("right", "left"):
-        h = common.load_hand(hand_dir, side, n)
-        h["valid"] = h["present"] & ~h["qc_bad"] & (cam_ok if camera_used else True)
-        hands[side] = h
+    # Hands are in the importer's camera frame whether or not camera_pose is used.
+    with np.load(os.path.join(cam_dir, "camera.npz")) as z:
+        T_imp, valid_imp = z["T_world_camera"], z["valid"]
+    camera_used = "camera_pose" in annotators
+    T = T_imp if camera_used else np.tile(np.eye(4), (n, 1, 1))
+    cam_ok = valid_imp if camera_used else np.zeros(n, bool)
+    try:
+        hands = {side: common.load_hand(hand_dir, side, T_imp) for side in ("right", "left")}
+    except common.InputError as exc:
+        print("ERROR: %s" % exc, file=sys.stderr)
+        return 2
+    for h in hands.values():
+        h["valid"] = h["present"] & (cam_ok if camera_used else True)
     act = a.hand or (scene or {}).get("hand") or timeline.get("hand") or "right"
     ctx = dict(clip=clip, video=video, cam=cam, n=n, t=t, fps=fps, fps_nominal=vi["fps"] or round(fps), T=T,
                cam_ok=cam_ok, camera_used=camera_used, hands=hands, hand=act,
                other="left" if act == "right" else "right", scene=scene,
-               closure_min=a.grasp_closure_mm / 1000, opening_min=a.release_opening_mm / 1000,
-               depth_correction=a.depth_correction)
+               closure_min=a.grasp_closure_mm / 1000, opening_min=a.release_opening_mm / 1000)
 
     data = None
     start = object_start(scene, clip) if scene else None
@@ -810,7 +783,7 @@ def main(argv=None):
                else "world frame not anchored to the task (no calibration in the session)" if unanchored
                else "the scene file gives no object start for this clip")
         info["rulesReason"] = why
-    # annotate_quest: the importer's flags (calibration, video sync) travel with the episode.
+    # The importer's flags (calibration, video sync) travel with the episode.
     info["flags"] = import_flags + [f for f in info.get("flags", []) if f not in import_flags]
     if data is not None:
         data["flags"] = np.array(info["flags"], dtype=str)
@@ -832,7 +805,7 @@ def main(argv=None):
     arrays = {"t": t.astype(np.float64), "phase": ph, "camera_valid": cam_ok,
               "T_world_camera": T if camera_used else np.full((n, 4, 4), np.nan),
               "aperture": np.asarray(info.get("aperture", np.full(n, np.nan)), np.float32)}
-    # annotate_quest: the head (view) pose, separate from the camera pose when the video camera is offset.
+    # The head (view) pose, separate from the camera pose when the video camera is offset.
     tl = np.load(os.path.join(tl_dir, "timeline.npz"))
     arrays["T_world_head"] = tl["T_world_head"] if camera_used else np.full((n, 4, 4), np.nan)
     for side in ("right", "left"):
@@ -906,10 +879,6 @@ def main(argv=None):
         demo_state = "unusable.json"
     print("[phases] %s: rules=%s grasp=%s release=%s success=%s score=%s rejected=%s %s -> %s" % (
         clip, info.get("rules"), g, rel, success, qc.get("score"), qc["rejected"], qc["reject_reasons"], demo_state))
-    with open(os.environ.get("PAI_METRICS_FILE", os.devnull), "a") as fh:
-        if qc.get("score") is not None:
-            fh.write("QualityScore %.4f None\n" % qc["score"])
-        fh.write("Rejected %d Count\n" % int(qc["rejected"]))
     return 0
 
 

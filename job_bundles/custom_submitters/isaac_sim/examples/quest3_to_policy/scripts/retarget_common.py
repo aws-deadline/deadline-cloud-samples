@@ -1,11 +1,12 @@
-"""Shared constants, robot model and geometry for the GR1T2 trophy retarget (Output B).
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""Shared constants, robot model and geometry for the GR1T2 trophy retarget.
 
 Frames
 ------
 world   Isaac Lab env frame of Isaac-PickPlace-GR1T2-Abs-v0 (v2.3.2 pickplace_gr1t2_env_cfg.py): Z up, the
         packing table at (0, 0.55, 0), the robot root at (0, 0, 0.93) yawed +90 deg, so the robot faces +Y.
 robot   the GR1T2 root prim (= URDF ``base_link``). +X forward, +Y left, +Z up.
-sheet   the capture sheet = trophy base frame in Stage A (bottom center of the hex base). +X right, +Y away from the
+sheet   the capture sheet = trophy base frame, the base being fixed (bottom center of the hex base). +X right, +Y away from the
         person, +Z up, so it is the world frame translated onto the table top: the person and the robot face the
         same way.
 """
@@ -26,8 +27,8 @@ MESH_DIR = os.path.join(RETARGET, "assets", "gr1t2")
 HAND_URDF_DIR = os.path.join(RETARGET, "assets", "nvidia", "IsaacLab", "Mimic", "GR1T2_assets")
 DEX_CFG_DIR = os.path.join(RETARGET, "_ref", "isaaclab-v2.3.2", "isaaclab", "isaaclab", "devices", "openxr",
                            "retargeters", "humanoid", "fourier", "data", "configs", "dex-retargeting")
-# TROPHY_BUILD=<dir> selects another asset build (e.g. assets/build_chamfer); the bundle builder copies the chosen
-# one to the bundle's assets/build, so jobs need no variable.
+# The trophy object meshes (assets/build, from trophy_task/). The TROPHY_BUILD environment variable overrides the
+# directory.
 TROPHY = os.path.abspath(os.environ.get("TROPHY_BUILD") or os.path.join(ROOT, "assets", "build"))
 PREFIX = "GR1T2_fourier_hand_6dof_"
 
@@ -36,10 +37,7 @@ ROBOT_POS_W = np.array([0.0, 0.0, 0.93])          # pickplace_gr1t2_env_cfg.py r
 ROBOT_QUAT_W = np.array([0.7071, 0.0, 0.0, 0.7071])  # wxyz, yaw +90 deg
 TABLE_POS_W = np.array([0.0, 0.55, 0.0])           # packing_table init_state
 TABLE_TOP_Z_W = 0.994   # packing_table.usd: boundingCube collider top (measured from the USD)
-TABLE_Y_RANGE_W = (0.169, 0.931)
-# Trophy base (sheet origin) on the table, in world. Chosen by scripts/retarget_placement.py (worst-case IK
-# residual over all spots); see retarget/placement.json. Default kept here so every script agrees.
-BASE_XY_W_DEFAULT = (0.10, 0.36)
+# The trophy base (sheet origin) pose on the table is retarget/placement.json (load_placement).
 BASE_DROP_M = 0.001     # spawn the base 1 mm above the table and let it settle
 
 CONTROL_HZ = 20.0       # Isaac-PickPlace-GR1T2: sim dt 1/120, decimation 6
@@ -82,8 +80,7 @@ EEF = {"left": PREFIX + "left_hand_pitch_link", "right": PREFIX + "right_hand_pi
 
 # ------------------------------------------------------------------ trophy ---
 REST = json.loads(Path(os.path.join(TROPHY, "rest_pose.json")).read_text(encoding="utf-8"))
-CUBE_EDGE = REST["cube_edge_m"]
-CUBE_HALF = CUBE_EDGE / 2
+CUBE_HALF = REST["cube_edge_m"] / 2
 BASE_TOP_Z = REST["base_height_m"]
 BASE_HEX_R = 0.05
 
@@ -134,18 +131,6 @@ def cube_symmetries():
 SYMS = cube_symmetries()
 
 
-def seat_error(T_base_cube):
-    """(pos_err_m, rot_err_deg, sym_index): distance of a cube pose (in the base frame) to the nearest of the 24
-    symmetric seated poses."""
-    pos = np.linalg.norm(T_base_cube[:3, 3] - T_REST_BASE_CUBE[:3, 3])
-    R0 = T_REST_BASE_CUBE[:3, :3]
-    best = (1e9, -1)
-    for i, S in enumerate(SYMS):
-        ang = np.degrees(R.from_matrix(T_base_cube[:3, :3].T @ R0 @ S).magnitude())
-        best = min(best, (ang, i))
-    return pos, best[0], best[1]
-
-
 def T_world_robot():
     return make_T(quat_wxyz_to_mat(ROBOT_QUAT_W), ROBOT_POS_W)
 
@@ -163,11 +148,9 @@ def T_robot_sheet(base_xy_w=None, base_yaw_deg=None):
 
 
 def load_placement():
-    # RETARGET_PLACEMENT=<json> overrides retarget/placement.json (candidate placements under retarget/_dev/)
+    # RETARGET_PLACEMENT=<json> overrides retarget/placement.json (the robot kit always ships one)
     p = os.environ.get("RETARGET_PLACEMENT") or os.path.join(RETARGET, "placement.json")
-    if os.path.exists(p):
-        return json.loads(Path(p).read_text(encoding="utf-8"))
-    return {"base_xy_world": list(BASE_XY_W_DEFAULT), "base_yaw_deg": 0.0}
+    return json.loads(Path(p).read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------------------- robot model ---

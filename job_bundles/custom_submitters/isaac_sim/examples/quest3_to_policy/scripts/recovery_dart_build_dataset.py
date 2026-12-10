@@ -1,9 +1,11 @@
-"""LeRobot v3.0 dataset of the verified DART perturb-and-recover episodes (merge-ready with augfull).
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""LeRobot v3.0 dataset of the verified DART perturb-and-recover episodes (merge-ready with augment_mimicgen's).
 
-Same format, features, joint order (build_dataset.NAMES, 29) and modality.json as the trophy pipeline's dataset.
+Same format, features, joint order (augment_mimicgen_build_dataset.NAMES, 29) and modality.json as augment_mimicgen's
+dataset.
 Per episode: observation.state = MEASURED joints, observation.images.ego_view = the replay's ego_256.mp4,
 action = the expert LABEL (q_label: the plan's target, or during a perturbation's injection the recovery command
-from the perturbed state; see perturb_plans.py), task = the instruction.
+from the perturbed state; see recovery_dart_perturb.py), task = the instruction.
 
 An episode is kept when its replay seated and stays (verify_metrics, as every other replay) AND the cube had not
 moved more than --max-pregrasp-cube-mm before the close phase (a perturbed hand must not shove the cube and
@@ -11,8 +13,7 @@ succeed anyway). meta/episode_sources.json records per episode: source entry and
 (time, steps, joint offset, sigma), and the measured wrist excursion at each event's peak (mm / deg vs the plan's
 own wrist pose).
 
-Ported from the trophy job's build_dataset_dart.py. One build per kind (reach / carry), each its own task, so a
-timeout in one kind does not lose the other; recovery_dart_merge.py joins them into the typed `dataset`.
+One build per kind (reach / carry), each its own task, so a timeout in one kind does not lose the other; recovery_dart_merge.py joins them into the typed `dataset`.
 
 Usage: python recovery_dart_build_dataset.py --dart-dir OUT/dart_reach --dataset-dir OUT/datasets/reach \
            --summary OUT/datasets/reach_summary.json --repo-id local/gr1t2_trophy_dart_reach --task-file F
@@ -29,15 +30,12 @@ import numpy as np
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import recovery_dart_lerobot as BD  # noqa: E402
+import augment_mimicgen_build_dataset as BD  # noqa: E402
+import verify_metrics as vm  # noqa: E402
 
 
 def dm_phases(row):
     return sorted({e["phase"] for e in row["events"]})
-
-
-def rot_deg(Rm):
-    return float(np.degrees(np.arccos(np.clip((np.trace(Rm) - 1) / 2, -1, 1))))
 
 
 def main():
@@ -77,7 +75,7 @@ def main():
             Tn = Twr @ P["eef_achieved_right"][k]
             Ta = L["T_rhand"][k]
             exc.append(dict(step=k, wrist_mm=round(float(np.linalg.norm(Ta[:3, 3] - Tn[:3, 3]) * 1000), 1),
-                            wrist_deg=round(rot_deg(Tn[:3, :3].T @ Ta[:3, :3]), 1)))
+                            wrist_deg=round(vm.rot_angle_deg(Tn[:3, :3].T @ Ta[:3, :3]), 1)))
         ok = bool(r.get("seated") and r.get("seated_stays") and shove_mm <= a.max_pregrasp_cube_mm
                   and "q_label" in L)
         sf = r.get("seat_final") or {}
@@ -106,8 +104,6 @@ def main():
         print("[dart-dataset] nothing to write: no perturbed episode seated")
         return 0
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
-    if os.path.isdir(root):
-        shutil.rmtree(root)
     s = a.small_size
     feats = {
         "observation.images.ego_view": {"dtype": "video", "shape": (s, s, 3), "names": ["height", "width", "channels"]},
@@ -144,22 +140,20 @@ def main():
                              max_wrist_mm=max((x["wrist_mm"] for x in row["wrist_excursion"]), default=None),
                              max_wrist_deg=max((x["wrist_deg"] for x in row["wrist_excursion"]), default=None),
                              events=ev, wrist_excursion=row["wrist_excursion"]))
-    check = None
-    if ds is not None:
-        ds.finalize()
-        shutil.rmtree(os.path.join(root, "images"), ignore_errors=True)   # LeRobot's frame staging, empty now
-        os.makedirs(os.path.join(root, "meta"), exist_ok=True)
-        with open(os.path.join(root, "meta", "modality.json"), "w") as f:
-            json.dump(BD.modality(), f, indent=1)
-        simj = BD.simulation(sim)
-        simj["deviations_from_nvidia_asset"].append(
-            "DART episodes: actions are expert labels (recovery commands) during injected arm perturbations; the "
-            "executed targets (with the injected offset) are in each replay's q_target.")
-        with open(os.path.join(root, "meta", "simulation.json"), "w") as f:
-            json.dump(simj, f, indent=1)
-        with open(os.path.join(root, "meta", "episode_sources.json"), "w") as f:
-            json.dump(episodes, f, indent=1)
-        check = BD.verify_written(root, len(episodes), s)
+    ds.finalize()
+    shutil.rmtree(os.path.join(root, "images"), ignore_errors=True)   # LeRobot's frame staging, empty now
+    os.makedirs(os.path.join(root, "meta"), exist_ok=True)
+    with open(os.path.join(root, "meta", "modality.json"), "w") as f:
+        json.dump(BD.modality(), f, indent=1)
+    simj = BD.simulation(sim)
+    simj["deviations_from_nvidia_asset"].append(
+        "DART episodes: actions are expert labels (recovery commands) during injected arm perturbations; the "
+        "executed targets (with the injected offset) are in each replay's q_target.")
+    with open(os.path.join(root, "meta", "simulation.json"), "w") as f:
+        json.dump(simj, f, indent=1)
+    with open(os.path.join(root, "meta", "episode_sources.json"), "w") as f:
+        json.dump(episodes, f, indent=1)
+    check = BD.verify_written(root, len(episodes), s)
     summ = dict(repo_id=a.repo_id, root=root if ds else None, episodes=len(episodes),
                 attempted=len(rows), unique_clips=len({e["clip"] for e in episodes}),
                 unique_source_entries=len({e["source_entry"] for e in episodes}), verification=check,

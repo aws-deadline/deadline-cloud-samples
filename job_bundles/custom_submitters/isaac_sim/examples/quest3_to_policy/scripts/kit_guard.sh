@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #
-# Run one Isaac Lab (Kit) command so that it can never hold the worker:
+# kit_guard.sh: run one Isaac Lab (Kit) command so that it can never hold the worker:
 #
 #   * The command runs in its own session/process group (setsid) with stdout and stderr going to a FILE.
 #     This script tails that file to its own stdout. So when Kit is killed, or is stuck and cannot be
@@ -8,11 +9,11 @@
 #     (run_step.sh's `| tee`), and the task still ends.
 #   * A wall-clock limit kills the whole process group: TERM, then KILL after 15 s.
 #   * A log watcher kills it early on a Vulkan device loss ("GPU crash is detected", ERROR_DEVICE_LOST):
-#     Kit does not exit after one (debug run 5 hung 2 h).
+#     Kit can hang for hours after one instead of exiting.
 #
 # Exit codes: the command's own; 124 = wall-clock limit; 75 = GPU crash detected.
 #
-# Usage: bash replay_guard.sh --limit SECONDS --log FILE -- COMMAND [ARG ...]
+# Usage: bash kit_guard.sh --limit SECONDS --log FILE -- COMMAND [ARG ...]
 set -uo pipefail
 
 LIMIT=1200
@@ -22,28 +23,20 @@ while [ "$#" -gt 0 ]; do
     --limit) LIMIT="$2"; shift 2 ;;
     --log)   LOG="$2"; shift 2 ;;
     --)      shift; break ;;
-    *) echo "replay_guard.sh: unknown option '$1'" >&2; exit 64 ;;
+    *) echo "kit_guard.sh: unknown option '$1'" >&2; exit 64 ;;
   esac
 done
-[ -n "$LOG" ] && [ "$#" -gt 0 ] || { echo "usage: replay_guard.sh --limit S --log FILE -- CMD..." >&2; exit 64; }
+[ -n "$LOG" ] && [ "$#" -gt 0 ] || { echo "usage: kit_guard.sh --limit S --log FILE -- CMD..." >&2; exit 64; }
 
 mkdir -p "$(dirname "$LOG")"
 : > "$LOG"
 
-# Where we are, for crash reports: instance type (IMDSv2, read-only) and GPU / driver.
-TOK="$(curl -s -m 2 -X PUT http://169.254.169.254/latest/api/token \
-  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
-ITYPE="$(curl -s -m 2 -H "X-aws-ec2-metadata-token: $TOK" \
-  http://169.254.169.254/latest/meta-data/instance-type 2>/dev/null || true)"
-echo "[guard] limit ${LIMIT}s instance=${ITYPE:-unknown} host=$(hostname)"
+# GPU and driver, for crash reports.
+echo "[guard] limit ${LIMIT}s host=$(hostname)"
 nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,temperature.gpu --format=csv,noheader \
   2>/dev/null | sed 's/^/[guard] gpu: /' || true
 
-if command -v setsid >/dev/null 2>&1; then
-  setsid "$@" > "$LOG" 2>&1 < /dev/null &
-else   # macOS dry runs: no setsid (the group kill then falls back to the pid)
-  "$@" > "$LOG" 2>&1 < /dev/null &
-fi
+setsid "$@" > "$LOG" 2>&1 < /dev/null &
 PID=$!
 tail -n +1 -F "$LOG" 2>/dev/null &
 TAIL=$!

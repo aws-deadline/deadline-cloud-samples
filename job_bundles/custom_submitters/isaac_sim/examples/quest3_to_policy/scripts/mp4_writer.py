@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""One MP4 encoder, shared by the rollout render and the datagen debug video.
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""One MP4 encoder, shared by the replay (replay_gr1t2.py) and the evaluation (evaluate_gr00t_eval.py) videos.
 
-Extracted from render_rollout.py so `generate_dataset.py` can record footage
-without carrying a second, subtly-different encoder. The hard-won part is
-`pick_encoder`: the image's FFmpeg is an LGPL build with no libx264, and a
-hardcoded `-c:v libx264` fails at runtime while the task still reports success.
-Duplicating that probe would mean duplicating the chance of getting it wrong.
+One copy keeps `pick_encoder` in one place: the FFmpeg build is LGPL with no
+libx264, and a hardcoded `-c:v libx264` fails at runtime while the task still
+reports success.
 
 Import this AFTER AppLauncher has started Kit. It only needs numpy and
 subprocess, but both callers keep their non-Isaac imports below the launcher and
@@ -31,19 +30,17 @@ def _log(msg):
 def pick_encoder():
     """Choose a video encoder this ffmpeg build actually has, and its quality flags.
 
-    Do NOT hardcode libx264. The image installs an **LGPL** FFmpeg build (BtbN
-    `ffmpeg-n7.1.x-linux64-lgpl-shared`) because torchcodec has to link ffmpeg's
-    shared libraries -- and LGPL builds deliberately omit libx264, which is GPL.
+    Do NOT hardcode libx264. The environment has an **LGPL** FFmpeg build (BtbN
+    `ffmpeg-n7.1.x-linux64-lgpl-shared`, or conda's) because torchcodec has to link
+    ffmpeg's shared libraries, and LGPL builds omit libx264, which is GPL.
     Asking for it fails at runtime with:
 
         Unknown encoder 'libx264'
         Error opening output files: Encoder not found
 
     and because this writer is intentionally non-fatal (a lost video must not
-    cost us the success metrics), the task still SUCCEEDS while silently
-    producing no MP4. Measured on a real 8-shard fan-out: 8/8 shards wrote their
-    PNG and their JSON, and 0/8 wrote an MP4 -- with nothing but a line in the
-    log to say so. That is exactly the failure mode a probe prevents.
+    cost the success metrics), the task still SUCCEEDS while silently
+    producing no MP4, with only a log line to say so. The probe prevents that.
 
     Preference order: libx264 (in case a GPL build is swapped in), then
     libopenh264 (Cisco's; LGPL builds do ship it; real H.264 in an .mp4), then
@@ -80,27 +77,16 @@ def pick_encoder():
 
 
 class Mp4Writer:
-    """Stream uint8 HWC frames straight into the ffmpeg binary in the image.
+    """Stream uint8 HWC frames straight into the ffmpeg binary on PATH.
 
     Streaming rather than buffering: at 480x640x3 a single 15 s episode is ~200
     MB of frames, so a 100-episode run would need tens of gigabytes of RAM
     before encoding anything.
 
-    Piping rawvideo to ffmpeg rather than going through imageio: the image ships
-    a shared-library ffmpeg build (torchcodec needs it) but not imageio-ffmpeg,
+    Piping rawvideo to ffmpeg rather than going through imageio: the runtime layer
+    ships a shared-library ffmpeg build (torchcodec needs it) but not imageio-ffmpeg,
     so `imageio.mimwrite` has no encoder plugin available.
     """
-
-    # Machine-readable reasons, recorded in the summary JSON as "video_status".
-    # The point of separating these is that only ONE of them is the rollout's
-    # fault, and only that one should ever fail the task. See render_rollout's
-    # main().
-    OK = vp.VIDEO_OK
-    DISABLED = vp.VIDEO_DISABLED
-    NO_FRAMES = vp.VIDEO_NO_FRAMES
-    NOT_FOUND = vp.VIDEO_NOT_FOUND
-    NO_ENCODER = vp.VIDEO_NO_ENCODER
-    ENC_FAILED = vp.VIDEO_ENC_FAILED
 
     def __init__(self, path, fps):
         self.path = path
@@ -140,8 +126,8 @@ class Mp4Writer:
                 stderr=subprocess.PIPE,
             )
         except FileNotFoundError:
-            self._fail(self.NOT_FOUND,
-                       "no ffmpeg binary on PATH in the container")
+            self._fail(vp.VIDEO_NOT_FOUND,
+                       "no ffmpeg binary on PATH")
 
     def add(self, frame):
         if self.failed:

@@ -1,7 +1,8 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """MimicGen-style augmentation of one seated source clip: new cube start poses, object-centric approach, re-planned
 contact phases.
 
-For each of K sampled cube start poses (sheet / base frame, Stage A: the trophy base is fixed):
+For each of K sampled cube start poses (sheet / base frame; the trophy base is fixed):
   * "near" samples: the source spot +- jitter (uniform per axis), any yaw in the cube's 90 deg symmetry range;
   * "sheet" samples: anywhere on an annulus around the base (radius AUG_R_MIN..AUG_R_MAX), any yaw, so start poses
     cover the sheet between and beyond the six printed spots.
@@ -12,7 +13,7 @@ recorded, not failures.
 
 Writes <out>/plans/<entry>/gr1t2.npz (+ retarget_report.json), entry = <clip>__s<NN>__<profile>, and
 <out>/samples.json (every sample with its pose, mode and planning result), and <out>/batch.txt: the replay order,
-every sample's first profile, then the next profiles (augment_replay skips a sample once one profile seated).
+every sample's first profile, then the next profiles (batch_replay.py skips a sample once one profile seated).
 
 Usage: python retarget_augment.py --demo-dir OUT/demos/CLIP --variants slow,blend --k 28 --seed 7 --out OUT/aug/CLIP
 """
@@ -78,10 +79,10 @@ def transformed_demo(demo, pose):
 _RT = None
 
 
-def _init(fingers, squeeze):
+def _init(squeeze):
     global _RT
     import retarget_clips as RC
-    _RT = RC.Retargeter(fingers=fingers, squeeze_scale=squeeze)
+    _RT = RC.Retargeter(squeeze_scale=squeeze)
 
 
 def _plan(job):
@@ -121,7 +122,6 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jitter-mm", type=float, default=15.0)
     ap.add_argument("--sheet-fraction", type=float, default=0.5)
-    ap.add_argument("--fingers", type=int, default=4)
     ap.add_argument("--squeeze-scale", type=float, default=0.25)
     ap.add_argument("--procs", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 1)))
     ap.add_argument("--out", required=True)
@@ -133,7 +133,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     jobs = [(i, p, demo, name, variants, a.out) for i, p in enumerate(poses)]
     t0 = time.time()
-    with mp.get_context("spawn").Pool(a.procs, initializer=_init, initargs=(a.fingers, a.squeeze_scale)) as pool:
+    with mp.get_context("spawn").Pool(a.procs, initializer=_init, initargs=(a.squeeze_scale,)) as pool:
         recs = pool.map(_plan, jobs, chunksize=1)
     order = [e["entry"] for r in recs if r["ok"] for e in r["entries"][:1]]
     order += [e["entry"] for r in recs if r["ok"] for e in r["entries"][1:]]

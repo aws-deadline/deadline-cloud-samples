@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """What a video failure may and may not do to a rollout task.
 
 Lives in its own module, with **no third-party imports at all** (no numpy, no
 torch, no Isaac Lab), for one reason: it makes the safety property directly
-unit-testable. `render_rollout.py` cannot be imported outside the container --
-it launches Omniverse Kit at module scope -- so any policy expressed inline
-there can only ever be reviewed by eye. That is exactly how the bug this module
-exists to prevent survived a full 8-shard farm run.
-
-See `test/test_video_failure_policy.py`.
+unit-testable. The rollout scripts launch Omniverse Kit at module scope and
+cannot be imported without Isaac Sim, so a policy expressed inline there could
+only be reviewed by eye.
 
 The rule
 --------
@@ -19,16 +17,9 @@ the one that means the *rollout* is broken.
 
 Concretely, `frames_offered` (what the rollout produced) is tracked separately
 from `frames written` (what the encoder accepted), because those two diverge
-precisely when the encoder is at fault. The original code branched on the
-encoder's count and so treated a missing codec as a rollout failure:
-
-    if want_video and frames == 0:
-        return 4          # -> task FAILED -> Aggregate CANCELED by dependency
-
-With an LGPL ffmpeg build (no libx264), that turns every shard of a fan-out into
-a failure and destroys the run's headline number over a cosmetic artifact. It
-escaped notice only because one frame happened to reach ffmpeg before it died,
-leaving `frames == 1`. A one-frame margin is not a safety property.
+precisely when the encoder is at fault. Branching on the encoder's count would
+treat a missing codec as a rollout failure: with an LGPL ffmpeg build (no
+libx264), every shard would fail over a cosmetic artifact.
 """
 
 from __future__ import annotations
@@ -40,12 +31,6 @@ VIDEO_NO_FRAMES = "no_frames_captured"  # the ROLLOUT produced nothing: a DEFECT
 VIDEO_NOT_FOUND = "ffmpeg_not_found"    # no ffmpeg binary:      environment
 VIDEO_NO_ENCODER = "encoder_unavailable"  # build lacks the codec: environment
 VIDEO_ENC_FAILED = "encoder_failed"     # ffmpeg errored:        environment
-
-#: Statuses that are the ENVIRONMENT's fault, never the rollout's. These must
-#: never fail a task on their own.
-ENVIRONMENT_VIDEO_FAILURES = frozenset(
-    {VIDEO_NOT_FOUND, VIDEO_NO_ENCODER, VIDEO_ENC_FAILED}
-)
 
 # --- exit codes ---------------------------------------------------------------
 EXIT_OK = 0
@@ -66,8 +51,8 @@ def classify_video(want_video, video_ok, frames_offered,
     """Resolve why there is (or is not) a video, as one explicit value.
 
     Returns ``(video_status, video_error)``. Recorded in the summary JSON so a
-    missing MP4 is *reported* rather than inferred from an absent file --
-    inferring it is what let a broken encoder go unnoticed. ``video`` alone
+    missing MP4 is *reported* rather than inferred from an absent file, which
+    would let a broken encoder go unnoticed. ``video`` alone
     cannot distinguish "not requested" from "requested and broken": both are
     null.
     """
@@ -96,7 +81,3 @@ def task_exit_code(episode_count, want_video, video_status):
     if want_video and video_status == VIDEO_NO_FRAMES:
         return EXIT_NO_FRAMES
     return EXIT_OK
-
-
-def is_environment_video_failure(video_status):
-    return video_status in ENVIRONMENT_VIDEO_FAILURES

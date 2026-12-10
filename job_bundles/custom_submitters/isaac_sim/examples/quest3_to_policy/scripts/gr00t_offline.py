@@ -1,3 +1,4 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Load GR00T N1.7 with no Hugging Face Hub access (HF_HUB_OFFLINE=1, weights already downloaded).
 
 Isaac-GR00T builds its VLM backbone by name: ``Qwen3VLForConditionalGeneration.from_pretrained(
@@ -6,7 +7,7 @@ is constructed, even when the GR00T checkpoint then overwrites every backbone we
 separate, gated repo, and this job reads no weights from it, so:
 
   * the backbone MODULE is built from a config only (``_from_config``, no weights read; under transformers'
-    nested ``no_init_weights`` load it is not even initialised). The nvidia/GR00T-N1.7-3B checkpoint holds all
+    nested ``no_init_weights`` load it is not even initialized). The nvidia/GR00T-N1.7-3B checkpoint holds all
     backbone tensors (visual tower, 16 LLM layers, embeddings, lm_head), and Isaac-GR00T's own strict load
     (``Gr00tN1d7Pipeline._create_model`` raises on any missing / unexpected / mismatched key) proves it;
   * the config and the tokenizer / image processor come from GR00T_BACKBONE_DIR: Qwen/Qwen3-VL-2B-Instruct's
@@ -32,7 +33,7 @@ _INSTALLED = {}
 
 def _require_offline():
     if os.environ.get("HF_HUB_OFFLINE") != "1":
-        raise RuntimeError("HF_HUB_OFFLINE must be 1: run through train_gr00t_run.sh")
+        raise RuntimeError("HF_HUB_OFFLINE must be 1: run through gr00t_run.sh")
 
 
 def backbone_dir() -> str:

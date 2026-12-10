@@ -8,8 +8,7 @@
 --results   The evaluate stage's eval_results/ (eval_episodes.csv, eval_shards.json, videos/, frames/).
             Default: eval_results/ next to the summary, which is where evaluate_gr00t writes it. Absent = a
             summary-only report.
---dataset   Optional LeRobot v3 dataset (the training data): its size and meta/simulation.json, which is compared
-            with the eval's sim settings.
+--dataset   Optional LeRobot v3 dataset (the training data): its size is shown.
 
 Writes DIR/report.html (no external CSS/JS/fonts: opens from file:// after a download), DIR/report.json (the
 breakdowns as data), and copies of eval_summary.json, eval_episodes.csv and the referenced videos and frames, so
@@ -107,36 +106,15 @@ def dataset_info(path):
     if not path:
         return None
     v = pai_artifacts.validate_dataset(path)
-    info = {"path": path, "ok": v.ok, "errors": v.errors, "summary": v.summary}
-    sim = read_json(os.path.join(path, "meta", "simulation.json"))
-    info["simulation"] = sim
-    return info
-
-
-def sim_compare(sim, eval_settings):
-    """Training-data render/physics settings vs the eval's (same keys as evaluate_gr00t_parity.py)."""
-    if not sim or not eval_settings:
-        return []
-    scene = sim.get("scene") or {}
-    rows = []
-    for key, want, got in (
-        ("antialiasing", scene.get("antialiasing"), eval_settings.get("antialiasing")),
-        ("base_friction", scene.get("base_friction"), eval_settings.get("base_friction")),
-        ("mimic", (str(scene.get("mimic") or "").split() or [None])[0],
-         (str(eval_settings.get("mimic") or "").split() or [None])[0]),
-        ("friction", scene.get("friction"), eval_settings.get("friction")),
-    ):
-        state = "unknown" if want in (None, "") else ("match" if str(want) == str(got) else "mismatch")
-        rows.append({"key": key, "dataset": want, "eval": got, "state": state})
-    return rows
+    return {"path": path, "ok": v.ok, "errors": v.errors, "summary": v.summary}
 
 
 def copy_into(results, rel, out_dir):
     """Copy results/<rel> to out_dir/<rel>; returns rel when it exists."""
     if not rel or not results:
         return ""
-    src = os.path.join(results, rel)
-    if not os.path.isfile(src):
+    src = os.path.realpath(os.path.join(results, rel))
+    if os.path.isabs(rel) or not src.startswith(os.path.realpath(results) + os.sep) or not os.path.isfile(src):
         return ""
     dst = os.path.join(out_dir, rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -206,7 +184,7 @@ def render(summary, rows, shards_doc, ds, title, out_dir, results):
                          len(lifted), "%.1f" % statistics.median(best) if best else "n/a",
                          "%.1f" % min(best) if best else "n/a"))
 
-    report = {"summary": summary, "by_scenario": {}, "by_seed": {}, "sim_compare": [], "dataset": None}
+    report = {"summary": summary, "by_scenario": {}, "by_seed": {}, "dataset": None}
     if rows:
         for key, label, name in (("spot", "scenario", "by_scenario"), ("seed", "policy seed", "by_seed")):
             parts.append("<h2>By %s</h2>" % label)
@@ -264,25 +242,10 @@ def render(summary, rows, shards_doc, ds, title, out_dir, results):
         parts.append("<div class=sub>Checked by the eval against %s</div>" % esc(
             next((sh["parity"].get("reference") for sh in shards if sh.get("parity")), "")))
         parts.append(table(["setting", "training data", "eval", ""], [
-            [esc(r["key"]), esc(r["dataset"]), esc(r["eval"]), "<span class=%s>%s</span>" % (r["state"], r["state"])]
+            [esc(r["key"]), esc(r["dataset"]), esc(r["eval"]), "<span class=%s>%s</span>" % (esc(r["state"]), esc(r["state"]))]
             for r in prow]))
-    if ds and ds.get("simulation"):
-        cmp_rows = sim_compare(ds["simulation"], eval_sim)
-        report["sim_compare"] = cmp_rows
-        parts.append("<div class=sub>Report dataset %s</div>" % esc(ds["path"]))
-        parts.append(table(["setting", "dataset", "eval", ""], [
-            [esc(r["key"]), esc(r["dataset"]), esc(r["eval"]), "<span class=%s>%s</span>" % (r["state"], r["state"])]
-            for r in cmp_rows]))
-    elif eval_sim:
+    if eval_sim:
         parts.append(table(["setting", "eval"], [[esc(k), esc(v)] for k, v in sorted(eval_sim.items())]))
-    cm = shards[0].get("contact_materials") if shards else None
-    if cm:
-        eff = cm.get("cube_base_effective") or {}
-        parts.append("<div class=sub>Contact materials as PhysX uses them (cube-base effective: %s %s/%s)</div>" % (
-            esc(eff.get("mode")), esc(eff.get("static")), esc(eff.get("dynamic"))))
-        trs = [[esc(k), esc(v.get("static")), esc(v.get("dynamic")), esc(v.get("combine_modes", v.get("mode")))]
-               for k, v in sorted(cm.items()) if isinstance(v, dict)]
-        parts.append(table(["body", "static", "dynamic", "combine"], trs))
 
     if ds:
         report["dataset"] = {k: ds[k] for k in ("path", "ok", "errors", "summary")}
@@ -341,11 +304,6 @@ def main(argv=None):
     print("[report] %s: %d/%d seated (%s, 95%% CI %s-%s); %d seated videos; outcomes %s" % (
         os.path.join(a.out, "report.html"), summary["successes"], summary["episodes"], pct(summary["success_rate"]),
         pct(summary["ci95"][0]), pct(summary["ci95"][1]), n_vid, summary.get("by_outcome")), flush=True)
-    path = os.environ.get("PAI_METRICS_FILE")
-    if path:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write("SeatRate %r None\nEpisodes %d Count\nSeatedVideos %d Count\n" % (
-                float(summary["success_rate"]), summary["episodes"], n_vid))
     return 0
 
 

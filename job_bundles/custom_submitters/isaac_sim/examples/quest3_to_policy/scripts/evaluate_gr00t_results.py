@@ -3,7 +3,7 @@
 """evaluate_gr00t: per-shard metrics and the pooled eval_summary.json. Stdlib only, Python 3.9 compatible.
 
   evaluate_gr00t_results.py shard-metrics SHARD_JSON
-      Appends the shard's seat rate, lift and closest approach to $PAI_METRICS_FILE (the harness's EMF record).
+      Logs the shard's seat rate, lift and closest approach.
 
   evaluate_gr00t_results.py summarize --output-dir OUT --scenario-shards N --seeds M
       [--scenario-set NAME] [--checkpoint DIR] [--setting K=V ...]
@@ -12,7 +12,7 @@
       Reads OUT/eval/shard_NN.json for every (scenario shard, policy seed) pair and writes
         OUT/eval_summary.json            the eval summary schema (pai_artifacts.make_eval_summary: Wilson 95% CI)
         OUT/eval_results/eval_episodes.csv   one row per episode
-        OUT/eval_results/eval_shards.json    per-shard policy, sim settings, parity, contact materials
+        OUT/eval_results/eval_shards.json    per-shard policy, sim settings, parity
         OUT/eval_results/videos/         every seated episode's MP4 and each shard's first-episodes MP4
         OUT/eval_results/frames/         every episode's final frame
       eval_results/ is copied, not linked: a report step that depends only on this step receives exactly
@@ -92,23 +92,10 @@ def stats(episodes):
     }
 
 
-METRIC_UNITS = {"Episodes": "Count", "Seated": "Count", "Explosions": "Count", "CubeLost": "Count"}
-
-
-def write_metrics(values, prefix=""):
-    path = os.environ.get("PAI_METRICS_FILE")
-    if not path:
-        return
-    with open(path, "a", encoding="utf-8") as fh:
-        for name, value in values.items():
-            fh.write("%s%s %s %s\n" % (prefix, name, repr(float(value)), METRIC_UNITS.get(name, "None")))
-
-
 def shard_metrics(path):
     with open(path, encoding="utf-8") as fh:
         shard = json.load(fh)
     s = stats(shard.get("episodes") or [])
-    write_metrics(s)
     print("[results] shard %s: seated %d/%d (%.1f%%, 95%% CI %.1f-%.1f%%), lift rate %.0f%%, closest approach "
           "%.1f mm, explosions %d, cube lost %d" % (
               shard.get("shard"), s["Seated"], s["Episodes"], 100 * s["SeatRate"], 100 * s["SeatRateCI95Low"],
@@ -209,7 +196,7 @@ def summarize(a):
                 "shard": n, "scenario": scen, "seed": seed_used, "condition": d.get("condition"),
                 "episodes": len(d.get("episodes") or []), "successes": d.get("successes"),
                 "policy": d.get("policy"), "sim_settings": d.get("sim_settings"), "parity": parity,
-                "contact_materials": d.get("contact_materials"), "randomization": d.get("randomization"),
+                "randomization": d.get("randomization"),
                 "success_criterion": d.get("success_criterion"), "scene": d.get("scene"),
                 "rollout_seconds": d.get("rollout_seconds"), "video_status": d.get("video_status"),
                 "video": shard_video, "stats": stats(d.get("episodes") or []),
@@ -264,7 +251,6 @@ def summarize(a):
     with open(path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2, sort_keys=True)
     os.replace(path + ".tmp", path)
-    write_metrics(s)
     print("[results] seated %d/%d = %.1f%% (Wilson 95%% %.1f-%.1f%%); lift rate %.0f%%; closest approach %.1f mm "
           "(median %.1f); outcomes %s; parity %s" % (
               s["Seated"], s["Episodes"], 100 * s["SeatRate"], 100 * s["SeatRateCI95Low"],

@@ -1,7 +1,8 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Convert NVIDIA's GR1T2_fourier_hand_6dof.usd (the asset Isaac Lab's GR1T2 tasks spawn) to a URDF.
 
 Isaac Lab builds its Pink IK URDF at runtime with Isaac Sim's USD->URDF exporter, which needs Isaac Sim. This
-script reproduces the kinematics from the same USD with plain pxr so the retarget runs on macOS:
+script reproduces the kinematics from the same USD with plain pxr so the retarget runs without Isaac Sim:
 
 - link names follow the exporter: ``GR1T2_fourier_hand_6dof_<link>``, plus a world link ``base_link`` attached
   by ``FixedJoint`` (the USD's fixed root joint), so Isaac Lab's Pink frame names work unchanged;
@@ -14,7 +15,7 @@ script reproduces the kinematics from the same USD with plain pxr so the retarge
 
 The forward kinematics are cross-checked against the USD's authored link poses (error printed).
 
-Usage: retarget/.venv/bin/python scripts/retarget_usd_to_urdf.py <GR1T2_fourier_hand_6dof.usd> <out_dir>
+Usage: python scripts/retarget_usd_to_urdf.py <GR1T2_fourier_hand_6dof.usd> <out_dir>
 """
 
 import os

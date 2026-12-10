@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """augment_mimicgen's Assemble Training Dataset step: a LeRobot (v3.0 format, lerobot e670ac5 = 0.4.3) dataset of every
 verified episode (seated source release variants + seated augmented start poses), in the GR00T GR1 tabletop style.
-Ported from an earlier trophy dataset builder.
+recovery_dart_build_dataset.py imports it for the same format.
 
 Per episode (one per seated clip), at the replay's 20 Hz control rate, one row per control step:
   observation.images.ego_view  the replay's ego_256.mp4 (256x256, Isaac Lab GR1T2 robot_pov_cam pose)
@@ -77,8 +78,6 @@ def decode(mp4):
 def verify_written(root, n_episodes, size):
     """Load the dataset back (as a consumer would) and check episodes, feature shapes and video decoding."""
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
-    if os.environ.get("DATASET_LOADBACK") == "skip":   # local macOS dry runs: torchcodec has no FFmpeg 8 build
-        return dict(ok=True, skipped="DATASET_LOADBACK=skip")
     try:
         back = LeRobotDataset(repo_id="local/" + os.path.basename(root), root=root)
         out = dict(episodes=int(back.meta.total_episodes), frames=int(back.meta.total_frames), fps=int(back.fps))
@@ -123,7 +122,7 @@ def simulation(sim):
                    "for the dataset stream; render the eval the same way.")
     dev.append("Robot collider friction set to 1.0 / 0.9 (the USD binds no physics material: PhysX default 0.5).")
     dev.append("Plain static table (packing-table footprint, top 0.994 m) instead of packing_table.usd and its crate; "
-               "trophy base kinematic (Stage A).")
+               "trophy base kinematic (stationary).")
     return dict(sim, deviations_from_nvidia_asset=dev)
 
 
@@ -298,9 +297,6 @@ def main():
                 format="LeRobot v3.0 (lerobot e670ac5 / 0.4.3)")
     with open(a.summary, "w") as f:
         json.dump(summ, f, indent=1)
-    with open(os.environ.get("PAI_METRICS_FILE", os.devnull), "a") as f:
-        f.write("Episodes %d Count\nAugmentedEpisodes %d Count\n"
-                % (len(episodes), sum(e["augmented"] for e in episodes)))
     print(f"[dataset] wrote {len(episodes)} episodes to {root if ds else '(none: nothing seated)'}")
     if ds is None:
         print("[dataset] ERROR: no verified episode: nothing seated (see replay_summary.json)", file=sys.stderr)
