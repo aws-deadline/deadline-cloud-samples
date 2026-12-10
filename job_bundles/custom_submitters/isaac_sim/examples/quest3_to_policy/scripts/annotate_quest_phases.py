@@ -49,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import annotate_quest_common as common  # noqa: E402
+from quest_capture import INDEX_TIP, THUMB_TIP  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -372,8 +373,8 @@ def pick_place(ctx):
     hands = ctx["hands"]
     flags = []
     jr = fill_nan_rows(hands[act]["j"])
-    pinch_c = smooth(0.5 * (jr[:, common.THUMB_TIP] + jr[:, common.INDEX_TIP]))
-    ap = smooth(np.linalg.norm(jr[:, common.THUMB_TIP] - jr[:, common.INDEX_TIP], axis=1))
+    pinch_c = smooth(0.5 * (jr[:, THUMB_TIP] + jr[:, INDEX_TIP]))
+    ap = smooth(np.linalg.norm(jr[:, THUMB_TIP] - jr[:, INDEX_TIP], axis=1))
     cube_c_s = ctx["start"]
     seat_center = scene["target_center"]
     R_rest = Rot.from_quat(scene["target_quat"], scalar_first=True).as_matrix()
@@ -447,7 +448,7 @@ def pick_place(ctx):
     if inv_contact > 0:
         flags.append("%s_invalid_near_contact_%.0f%%" % (act, inv_contact * 100))
     s_g = s_r = 1.0
-    tipsz = kp[act]["js"][:, [common.THUMB_TIP, common.INDEX_TIP], 2].mean(1)
+    tipsz = kp[act]["js"][:, [THUMB_TIP, INDEX_TIP], 2].mean(1)
     lift = np.flatnonzero(tipsz[g:] > tipsz[g] + 0.03)
     lift_f = int(g + lift[0]) if len(lift) else None
     if lift_f is None or lift_f > rel:
@@ -527,7 +528,7 @@ def pick_place(ctx):
 def aperture_rules(ctx):
     clip, n, fps, t = ctx["clip"], ctx["n"], ctx["fps"], ctx["t"]
     j = fill_nan_rows(ctx["hands"][ctx["hand"]]["j"])
-    ap = smooth(np.linalg.norm(j[:, common.THUMB_TIP] - j[:, common.INDEX_TIP], axis=1))
+    ap = smooth(np.linalg.norm(j[:, THUMB_TIP] - j[:, INDEX_TIP], axis=1))
     onset, g, rel, detail = aperture_events(ap, int(round(fps)), ctx["closure_min"], ctx["opening_min"])
     flags = []
     if g is None:
@@ -639,7 +640,7 @@ def overlay(ctx, info, data, path):
             for jj, p in enumerate(common.SOMA_PARENT):
                 if p >= 0 and np.isfinite(uv[[jj, p]]).all():
                     cv2.line(f, tuple(map(int, uv[jj])), tuple(map(int, uv[p])), c, 3)
-            for jj in (common.THUMB_TIP, common.INDEX_TIP):
+            for jj in (THUMB_TIP, INDEX_TIP):
                 if np.isfinite(uv[jj]).all():
                     cv2.circle(f, tuple(map(int, uv[jj])), 7, (0, 255, 0), -1)
         f = cv2.resize(f, (640, 360))

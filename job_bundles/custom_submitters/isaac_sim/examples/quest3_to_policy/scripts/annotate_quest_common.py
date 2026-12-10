@@ -36,10 +36,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import quest_capture  # noqa: E402
-from quest_capture import JOINT_SETS, SESSION_FILE, THUMB_TIP, InputError, list_sessions  # noqa: E402,F401
-
-INDEX_TIP = quest_capture.INDEX_TIP  # used by annotate_quest_phases.py
+from quest_capture import JOINT_SETS, InputError, list_sessions  # noqa: E402
 
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi")
 
