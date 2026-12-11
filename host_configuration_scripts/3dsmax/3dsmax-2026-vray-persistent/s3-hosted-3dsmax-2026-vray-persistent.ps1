@@ -37,9 +37,10 @@ Requirements:
 - Fleet role with s3:GetObject on the installers and s3:GetObject/s3:PutObject/s3:DeleteObject
   on the cache prefix (<bucket>/DeadlineCloud/pv-cache/*).
 
-V-Ray licensing is left entirely to the fleet. A service-managed fleet sets the Machine variables
+The V-Ray license endpoint is left to the fleet. A service-managed fleet sets the Machine variables
 VRAY_AUTH_CLIENT_FILE_PATH and VRAY_AUTH_CLIENT_SETTINGS (licset://<endpoint>:30304), and this script
-never writes them, never writes a vrlclient.xml, and never runs setvrlservice. A V-Ray license
+never writes them or a vrlclient.xml directly. It does run setvrlservice -cloud-server=0 on every
+boot so V-Ray 7.30.02 and later use that endpoint instead of Chaos Cloud Licensing. A V-Ray license
 failure is loud: V-Ray logs "Could not obtain a license" and writes no image.
 
 The V-Ray installer also installs Chaos Scatter for 3ds Max 2026. It lands inside the same junctions
@@ -434,6 +435,25 @@ function Set-EnvContract {
         [System.Environment]::SetEnvironmentVariable("VRAY_FOR_3DSMAX$($MAX_VERSION)_MAIN", "$VRAY_BUNDLE\bin\", "Machine")
         [System.Environment]::SetEnvironmentVariable("VRAY_FOR_3DSMAX$($MAX_VERSION)_PLUGINS", "$VRAY_BUNDLE\bin\plugins\", "Machine")
         [System.Environment]::SetEnvironmentVariable("VRAY_MDL_PATH_3DSMAX$MAX_VERSION", "$VRAY_FOR_3DSMAX2026_INSTALL_ROOT\mdl", "Machine")
+        # V-Ray 7.30.02+ can use Chaos Cloud Licensing, which needs an interactive Chaos Unified Login
+        # that headless workers don't have: the render fails with license error -88 and hangs.
+        # -cloud-server=0 selects the License Server path that the fleet's licset:// endpoint serves.
+        # It runs on every boot because vrlclient.xml under Common Files\ChaosGroup is not in the payload.
+        # Warn rather than throw: a throw here on a warm boot would discard a valid cache.
+        $vrlService = "$VRAY_BUNDLE\utils\setvrlservice.exe"
+        if (Test-Path -LiteralPath $vrlService) {
+            Write-Host "Disabling V-Ray Cloud Licensing (setvrlservice -cloud-server=0)"
+            try {
+                $proc = Start-Process -FilePath $vrlService -ArgumentList '-cloud-server=0' -Wait -PassThru
+                if ($proc.ExitCode -ne 0) {
+                    Write-Warning "setvrlservice -cloud-server=0 exited $($proc.ExitCode); renders on V-Ray 7.30.02+ may fail with license error -88"
+                }
+            } catch {
+                Write-Warning "setvrlservice -cloud-server=0 could not run ($_); renders on V-Ray 7.30.02+ may fail with license error -88"
+            }
+        } else {
+            Write-Warning "$vrlService not found, Cloud Licensing not disabled; renders on V-Ray 7.30.02+ may fail with license error -88"
+        }
     }
 }
 
@@ -792,8 +812,7 @@ function Install-VRay {
     # 3dsmax-2027-and-vray.ps1. Deviations: the files live in $SETUPDIR (cache root) rather than
     # C:\3dsmax_setup, matching Install-3dsMax; -PassThru with an exit-code check, because a failed
     # install here would be captured and published to the whole farm; a load-path check afterwards;
-    # and no setvrlservice -cloud-server=0, because the fleet's licset:// endpoint licensed 7.00.08
-    # without it. Re-measure that if you move to V-Ray 7.30.02 or later, where Cloud Licensing began.
+    # and setvrlservice -cloud-server=0 runs in Set-EnvContract instead of here, so warm boots run it too.
     Write-Host " --- Installing V-Ray for 3ds Max $MAX_VERSION --- "
     $exe = "$SETUPDIR\$VRAY_INSTALLER"
     Invoke-Native "aws s3 cp --no-progress `"$VRAY_FOR_3DSMAX2026_INSTALLER_EXE_S3_URI`" `"$exe`"" "V-Ray download"
@@ -917,7 +936,7 @@ function Test-Render {
             $val = [Environment]::GetEnvironmentVariable($v, "Machine")
             if (-not $val -or -not (Test-Path -LiteralPath $val)) { throw "V-Ray env $v does not resolve: '$val'" }
         }
-        # Logged, never changed: licensing belongs to the fleet.
+        # Logged, never changed: VRAY_AUTH_* belong to the fleet.
         foreach ($v in "VRAY_AUTH_CLIENT_FILE_PATH", "VRAY_AUTH_CLIENT_SETTINGS") {
             $state = if ([Environment]::GetEnvironmentVariable($v, "Machine")) { "set by the fleet" } else { "not set" }
             Write-Host "V-Ray licensing: $v is $state"

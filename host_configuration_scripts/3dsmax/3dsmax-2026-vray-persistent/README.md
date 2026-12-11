@@ -108,13 +108,17 @@ a download on top of a full cold boot. Bump `$CACHE_GENERATION` in that case.
 ## V-Ray licensing
 The script leaves V-Ray licensing to the fleet. A service-managed fleet with V-Ray usage-based
 licensing sets two Machine environment variables: `VRAY_AUTH_CLIENT_FILE_PATH=/null` and
-`VRAY_AUTH_CLIENT_SETTINGS=licset://<endpoint>:30304`. The script never writes either variable,
-never writes a `vrlclient.xml`, and never runs `setvrlservice`. The installer's `REMOTE_LICENSE=1`
-value matches the other V-Ray samples and had no measurable effect.
+`VRAY_AUTH_CLIENT_SETTINGS=licset://<endpoint>:30304`. The script never writes either variable and
+never writes a `vrlclient.xml` directly. The installer's `REMOTE_LICENSE=1` value matches the other
+V-Ray samples and had no measurable effect.
 
-The standalone 2025 and 2027 V-Ray samples run `setvrlservice -cloud-server=0` on every boot to work
-around the Cloud Licensing change in V-Ray 7.30.02. V-Ray 7.00.08 predates that change and rendered
-licensed without it, so this script omits it. Re-measure before using a 7.30.02 or later build.
+Like the 2025 and 2027 V-Ray samples, the script runs `setvrlservice -cloud-server=0` on every boot.
+V-Ray 7.30.02 and later can use Chaos Cloud Licensing, which needs an interactive Chaos Unified Login
+that headless workers don't have. This call switches V-Ray to the License Server path that the
+fleet's endpoint serves. The other V-Ray samples rely on it for 7.30.02 and later. It runs on warm boots too, because
+the `vrlclient.xml` it writes under `C:\Program Files\Common Files\ChaosGroup` is not in the cached
+payload. On a build without `utils\setvrlservice.exe`, or if the call fails, the script logs a
+warning and continues. V-Ray 7.00.08 rendered licensed without the call.
 
 A licensing failure is loud. V-Ray logs `Could not obtain a license` and doesn't write an image,
 rather than rendering with a watermark. Each boot logs whether the two variables are set:
@@ -195,8 +199,8 @@ The version-change test reused the 7.00.08 bytes under a second filename. The co
 new key and left the original object untouched. Restoring the original filename then rejected a
 persistent volume that held the second build's state and restored the original zip.
 ## Limits and unverified items
-- One V-Ray build was measured, 7.00.08. A newer build can have different side effects, in
-  particular the Cloud Licensing change in 7.30.02.
+- One V-Ray build was measured, 7.00.08. A newer build can have different side effects. The
+  `setvrlservice -cloud-server=0` call that 7.30.02 and later need was not measured with this script.
 - CPU rendering only. GPU rendering and the `TdrDelay` value were not tested.
 - The V-Ray install root is fixed at `C:\Program Files\Chaos\V-Ray\3ds Max 2026`. The
   `$VRAY_FOR_3DSMAX2026_INSTALL_ROOT` variable feeds the installer, but the payload checks look for
@@ -224,6 +228,12 @@ installer is the 3ds Max 2026 build.
 missing listed module, or a missing `bin\vray.dll` or `bin\plugins\vray_*.dll`. The prefix tells you
 which check failed. `after V-Ray install` runs straight after the installer, `payload` runs before a
 publish, and `load path` runs through `C:\ProgramData\Autodesk` after a graft.
+
+`Could not obtain a license (-88): <Cloud-Licensing> Chaos Unified Login is not running`
+V-Ray 7.30.02 or later is using Chaos Cloud Licensing, and the render hangs. The boot log should
+show `Disabling V-Ray Cloud Licensing (setvrlservice -cloud-server=0)` with no warning after it. A
+`setvrlservice` warning means the call was skipped or failed. Check that
+`C:\ProgramData\Autodesk\ApplicationPlugins\VRay3dsMax2026\utils\setvrlservice.exe` exists.
 
 `V-Ray env <name> does not resolve`
 One of the three `VRAY_*2026` Machine variables points at a path that does not exist after the
