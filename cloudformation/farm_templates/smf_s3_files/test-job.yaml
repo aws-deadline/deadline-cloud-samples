@@ -1,0 +1,96 @@
+specificationVersion: 'jobtemplate-2023-09'
+name: S3 Files Read Write Test
+parameterDefinitions:
+- name: MountPath
+  type: STRING
+  default: /mnt/s3files
+  description: Path where the host configuration script mounted the S3 file system.
+- name: DurationMinutes
+  type: INT
+  default: 0
+  minValue: 0
+  maxValue: 240
+  description: >
+    How long to keep writing and reading through the mount, once a minute. Use a value longer than
+    the fleet role's credential lifetime (for example 90) to check that the mount keeps working
+    after the credentials it started with expire.
+steps:
+- name: S3FilesReadWriteTest
+  script:
+    actions:
+      onRun:
+        command: bash
+        args: ['{{Task.File.Run}}']
+        timeout: 18000
+    embeddedFiles:
+    - name: Run
+      type: TEXT
+      data: |
+        #!/bin/bash
+        set -euo pipefail
+
+        MOUNT_PATH='{{Param.MountPath}}'
+        DURATION_MINUTES='{{Param.DurationMinutes}}'
+
+        echo "Verifying the S3 file system is mounted at $MOUNT_PATH"
+        if ! mountpoint -q "$MOUNT_PATH"; then
+            echo "ERROR: $MOUNT_PATH is not mounted"
+            exit 1
+        fi
+        findmnt -T "$MOUNT_PATH"
+        echo "Running as $(id)"
+
+        # The job user must not be able to read the fleet role credentials that the mount uses.
+        # Each check requires "permission denied": a missing path also fails, and would make the
+        # check pass without proving anything.
+        if [ "$(id -u)" -eq 0 ]; then
+            echo "ERROR: the job runs as root, so the credential checks prove nothing"
+            exit 1
+        fi
+        expect_denied() {
+            local description=$1 output
+            shift
+            output=$("$@" 2>&1) && {
+                echo "ERROR: the job user can $description"
+                exit 1
+            }
+            if ! grep -qi 'permission denied' <<< "$output"; then
+                echo "ERROR: expected permission denied when trying to $description, got: $output"
+                exit 1
+            fi
+            echo "Job user can't $description"
+        }
+        expect_denied "read the mount's AWS profile" cat /root/.aws/config
+        expect_denied "list the worker agent's credentials and credential process" ls /var/lib/deadline/credentials
+        expect_denied "list the mount helper's certificates and keys" ls /var/run/efs
+
+        OUTPUT_DIR="$MOUNT_PATH/test-output"
+        OUTPUT_FILE="$OUTPUT_DIR/$(hostname)-$(date +%Y%m%dT%H%M%S).txt"
+        mkdir -p "$OUTPUT_DIR"
+
+        write_and_read() {
+            echo "Hello from $(hostname) at $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$OUTPUT_FILE"
+            tail -n 1 "$OUTPUT_FILE"
+        }
+
+        echo "Writing $OUTPUT_FILE and reading it back:"
+        write_and_read
+
+        for ((minute = 1; minute <= DURATION_MINUTES; minute++)); do
+            sleep 60
+            echo "Minute $minute of $DURATION_MINUTES:"
+            write_and_read
+        done
+
+        echo "Listing $OUTPUT_DIR:"
+        ls -ln "$OUTPUT_DIR"
+
+        # Files uploaded to the bucket under deadline/test-input/ appear here. Reading files of
+        # 1 MiB or more checks the path where the client reads directly from S3.
+        INPUT_DIR="$MOUNT_PATH/test-input"
+        if [ -d "$INPUT_DIR" ]; then
+            echo "Reading files in $INPUT_DIR:"
+            find "$INPUT_DIR" -type f -exec sha256sum {} +
+        fi
+
+        echo "Test completed successfully"
