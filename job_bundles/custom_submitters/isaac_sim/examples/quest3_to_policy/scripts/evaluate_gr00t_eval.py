@@ -2,8 +2,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Closed-loop evaluation of a fine-tuned GR00T N1.7 policy on the GR1T2 trophy task in Isaac Lab, one shard.
 
-The 6-spot plan honors --plan-shard like the start-poses plan (scenario shard x policy seed fan-out), and the
-shard JSON records sim_settings for the parity check (evaluate_gr00t_parity.py).
+The shard JSON records sim_settings for the parity check (evaluate_gr00t_parity.py).
 
 The scene is the replay's, by import: replay_gr1t2.py (the replay/verify script) is imported as a module, which
 launches Kit with its own flags, and its TrophyReplayEnvCfg / TrophySceneCfg / EventCfg / set_mimic_compliance / part_layer / ego-camera pose are used
@@ -38,6 +37,7 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from gr1_common import DEFAULT_MIMIC, NAMES  # noqa: E402
 
 
 def my_args():
@@ -74,8 +74,8 @@ def my_args():
                         "the base frame, planner_feasible). Replaces the 6-spot plan; episodes take the poses in order across "
                         "shards (global index modulo the pose count), no extra noise.")
     p.add_argument("--plan-shard", type=int, default=0,
-                   help="Shard index used for the episode plan (pose order / seeds); 0 = --shard. Lets several eval "
-                        "settings in one job each cover the same poses.")
+                   help="Shard index used for the episode plan (pose order and noise), the scenario shard; 0 = --shard. "
+                        "Every policy seed of a scenario covers the same poses.")
     p.add_argument("--aa", default="FXAA", choices=["DLSS", "FXAA", "TAA", "DLAA", "Off"],
                    help="RTX anti-aliasing. Match the training data's setting (meta/simulation.json); on Isaac Sim 6.2, "
                         "FXAA, TAA and Off render as DLAA.")
@@ -106,7 +106,7 @@ os.makedirs(os.path.join(A.output_dir, "eval"), exist_ok=True)
 _dummy = tempfile.mkdtemp(prefix="eval-clip-")
 # replay_gr1t2 parses sys.argv and launches Kit at import (headless, cameras on with --video true).
 sys.argv = [os.path.join(HERE, "replay_gr1t2.py"), "--clip-dir", _dummy, "--trophy-dir", A.scene_dir,
-            "--output-dir", _dummy, "--video", "true", "--mimic", "hard"] + KIT_ARGV
+            "--output-dir", _dummy, "--video", "true", "--mimic", DEFAULT_MIMIC] + KIT_ARGV
 import replay_gr1t2 as R  # noqa: E402  (Kit is running after this line)
 
 import numpy as np  # noqa: E402
@@ -120,18 +120,6 @@ from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 from isaaclab.managers import EventTermCfg as EventTerm  # noqa: E402
 import evaluate_gr00t_policy_worker as pw  # noqa: E402  (stdlib-only at import: the pipe framing)
 from mp4_writer import Mp4Writer, write_png  # noqa: E402
-
-GROUP_NAMES = [  # augment_mimicgen_build_dataset.py order: left_arm 7 | right_arm 7 | left_hand 6 | right_hand 6 | waist 3
-    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_pitch_joint",
-    "left_wrist_yaw_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
-    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_pitch_joint",
-    "right_wrist_yaw_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint",
-    "L_index_proximal_joint", "L_middle_proximal_joint", "L_ring_proximal_joint", "L_pinky_proximal_joint",
-    "L_thumb_proximal_yaw_joint", "L_thumb_proximal_pitch_joint",
-    "R_index_proximal_joint", "R_middle_proximal_joint", "R_ring_proximal_joint", "R_pinky_proximal_joint",
-    "R_thumb_proximal_yaw_joint", "R_thumb_proximal_pitch_joint",
-    "waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint",
-]
 
 
 def log(msg):
@@ -249,7 +237,7 @@ def main():
     geom = vm.load_geometry(os.path.join(A.scene_dir, "hulls.npz"))
     T_wb = np.asarray(scene["T_world_base"])
     table_z = scene["table_top_z_world"]
-    gidx = [names.index(n) for n in GROUP_NAMES]
+    gidx = [names.index(n) for n in NAMES]
     mimic = [(names.index(j), names.index(v["ref"]), v["mult"]) for j, v in scene["mimic"].items()]
     teacher = bool(A.teacher_dir)
     if A.teacher_dir:
@@ -258,7 +246,7 @@ def main():
             sorted(_glob.glob(os.path.join(A.teacher_dir, "*", "gr1t2.npz")))
         if not npzs:
             raise RuntimeError(f"no gr1t2.npz under {A.teacher_dir}")
-        # wrap around so any shard index works (a sweep puts teacher shards at arbitrary positions)
+        # wrap around so any shard index works
         _s0 = ((A.shard - 1) * A.episodes) % len(npzs)
         npzs = [npzs[(_s0 + i) % len(npzs)] for i in range(min(A.episodes, len(npzs)))]
         plan = []
@@ -294,8 +282,9 @@ def main():
     cfg = R.TrophyReplayEnvCfg()
     cfg.scene.replicate_physics = False
     log(f"render: anti-aliasing {A.aa} ({R.ilc.set_render_settings(cfg, A.aa, cameras=[cfg.scene.ego_cam])})")
-    cfg.events.mimic_hard = EventTerm(func=R.set_mimic_compliance, mode="prestartup",
-                                      params={"natural_frequency": 0.0, "damping_ratio": 0.0})
+    if DEFAULT_MIMIC == "hard":
+        cfg.events.mimic_hard = EventTerm(func=R.set_mimic_compliance, mode="prestartup",
+                                          params={"natural_frequency": 0.0, "damping_ratio": 0.0})
     cfg.sim.device = getattr(R.ARGS, "device", None) or cfg.sim.device
     cfg.scene.trophy_base.spawn.usd_path = base_usd
     cfg.scene.cube.spawn.usd_path = cube_usd
@@ -334,7 +323,7 @@ def main():
     env_steps = 0
 
     ep_mp4 = None   # per-episode writer (seat videos)
-    roll = None     # per-sim-step rollout log for the ghost-robot replay (diag only)
+    roll = None     # per-step rollout log for the diag npz
 
     def step(q39, record):
         nonlocal frames_offered, env_steps
@@ -350,7 +339,7 @@ def main():
         Tb = R.sim_pose_to_T(base.data.root_link_pose_w)
         if roll is not None:
             # Every sim step, including warmup and the settle hold, so a replay shows the whole episode.
-            # Poses are in the trophy base frame, the frame the Quest pages calibrate to.
+            # Poses are in the trophy base frame, the frame the takes are calibrated to.
             T_bw = vm.inv_T(Tb)
             roll["q39"].append(R.ilc.tensor(robot.data.joint_pos)[0, jidx].cpu().numpy().astype(np.float32))
             roll["cube_T_base"].append((T_bw @ Tc).astype(np.float32))
@@ -441,7 +430,7 @@ def main():
                     js = np.argsort(-jump)[:3]
                     boom = dict(step=k, max_qd=qd, root_moved_m=float(np.linalg.norm(rp - root0)),
                                 steps_into_chunk=(k - 1) % max(1, A.action_steps) if not teacher else None,
-                                top_target_jumps={GROUP_NAMES[j]: round(float(jump[j]), 3) for j in js})
+                                top_target_jumps={NAMES[j]: round(float(jump[j]), 3) for j in js})
                     top = np.argsort(-np.nan_to_num(np.abs(qv_all), nan=1e12))[:4]
                     boom["fastest_joints"] = {names[j]: round(float(qv_all[j]), 1) for j in top}
                     first = None   # earliest of the ring steps where any joint exceeded 20 rad/s
@@ -550,11 +539,11 @@ def main():
                success_criterion="final step after a %.1f s hold: cube within %.0f mm and %.0f deg of any of its 24 "
                                  "symmetric seats, relative to the base" % (A.settle_s, vm.SEAT_POS_TOL_M * 1000,
                                                                            vm.SEAT_ROT_TOL_DEG),
-               scene=dict(source="replay_gr1t2.py (imported)", sources=scene.get("sources"), mimic="hard",
+               scene=dict(source="replay_gr1t2.py (imported)", sources=scene.get("sources"), mimic=DEFAULT_MIMIC,
                           camera=dict(eye=list(R.EGO_EYE), target=list(R.EGO_TARGET), render_px=RENDER_PX, policy_px=256)),
-               sim_settings=dict(antialiasing=A.aa, base_friction=R.base_friction_desc(),
-                                 mimic=f"hard ({R.MIMIC_EDITS['joints']} joints)",
-                                 friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5", physics="base",
+               sim_settings=dict(antialiasing=A.aa, base_friction=R.base_friction_desc(R.ARGS.base_friction),
+                                 mimic=f"{DEFAULT_MIMIC} ({R.MIMIC_EDITS['joints']} joints)",
+                                 friction=R.FRICTION, physics="base",
                                  render_px=RENDER_PX),
                video_status=vstatus, video_error=verr, video_episodes=min(A.video_episodes, len(episodes)),
                hf_hub_offline=os.environ.get("HF_HUB_OFFLINE"))

@@ -47,11 +47,11 @@ PHASES = ["idle", "approach", "descend", "close", "lift", "transport", "insert",
 PH = {n: i for i, n in enumerate(PHASES)}
 DUR = dict(idle_min=1.0, approach_min=0.8, descend=0.8, close=0.5, lift=0.6, transport_min=1.6, insert=1.0,
            settle=0.3, release=0.4, retreat=0.6, return_min=1.2, hold_min=2.0, release_slow=1.2)
-PREGRASP_DZ, LIFT_DZ, PREINSERT_DZ, RELEASE_DZ, RETREAT_DZ = 0.06, 0.06, 0.05, 0.040, 0.08
-# RELEASE_DZ: the cube center is 40 mm above its seat when the fingers open. In a MuJoCo drop test the seating
-# basin covers 10-40 mm drops at 2-4 deg / 1-2 mm of release noise. The three-finger pinch's
-# ring finger sits on the cube's lower face, so a lower release puts it on the base top.
-RELEASE_DZS = (0.010, 0.015, 0.020, 0.030, 0.040)   # tried lowest first; RELEASE_DZ is the ceiling
+PREGRASP_DZ, LIFT_DZ, PREINSERT_DZ, RETREAT_DZ = 0.06, 0.06, 0.05, 0.08
+# Height of the cube center above its seat when the fingers open, tried lowest first. In a MuJoCo drop test the
+# seating basin covers 10-40 mm drops at 2-4 deg / 1-2 mm of release noise. The three-finger pinch's ring finger
+# sits on the cube's lower face, so a lower release puts it on the base top.
+RELEASE_DZS = (0.010, 0.015, 0.020, 0.030, 0.040)
 # Plan score cost per mm of release height above 10 mm. In Isaac, 10 mm releases seat and 40 mm releases tend to
 # tumble the cube out of the socket.
 RELEASE_DZ_COST = 0.15
@@ -302,7 +302,7 @@ class Retargeter:
                 # Isaac-measured settle (grasp-only replay) beats MuJoCo's: rigid mimic + 17189 N m/rad drives
                 # barely move the cube (1-2 mm) where MuJoCo's soft fingers predicted 6-10 mm
                 self.grasps[-1]["delta"] = np.array(iso["T"])
-                self.grasps[-1]["delta_source"] = f"isaac grasp-only replay {iso.get('job')} ({', '.join(iso.get('clips', []))})"
+                self.grasps[-1]["delta_source"] = f"isaac grasp-only replay ({', '.join(iso.get('clips', []))})"
         if not self.grasps:
             raise RuntimeError("no validated grasp in retarget/grasps")
         self.squeeze_scale = float(squeeze_scale)
@@ -312,9 +312,8 @@ class Retargeter:
             pl.get("base_yaw_deg", 0.0) if base_xy_w is None else 0.0)
         self.T_rb = C.T_robot_sheet(self.base_xy_w, self.base_yaw_deg)
         self.table_z_r = C.TABLE_TOP_Z_W - C.ROBOT_POS_W[2]
-        self.inhand_override = None
-        self._selfc = None
-        self._seed = None    # keyframe IK seed override (waist-yaw bias)   # MuJoCo model for exact convex hull distances (built on first use)
+        self._selfc = None   # MuJoCo model for exact convex hull distances (built on first use)
+        self._seed = None    # keyframe IK seed override (waist-yaw bias)
         # Idle pose: Isaac Lab's PickPlace init (elbows -90 deg) puts the hands 10 cm above the table with the
         # fingers level with the seated cube's top corner, so both hands are raised IDLE_RAISE above it (same
         # orientation). The replay starts the robot here (gr1t2.npz q[0] becomes the env's init joint_pos).
@@ -361,10 +360,7 @@ class Retargeter:
         return out
 
     def inhand(self, v):
-        """Hand-frame displacement of the cube from the design contact pose to its settled pose after closing:
-        measured by the Isaac replay when available (--inhand), else the grasp's MuJoCo validation."""
-        if self.inhand_override is not None:
-            return self.inhand_override
+        """Hand-frame displacement of the cube from the design contact pose to its settled pose after closing."""
         return self.grasps[v["gi"]]["delta"]
 
     def base_clearance(self, pts):
@@ -391,12 +387,8 @@ class Retargeter:
 
     def obstacle_clearance(self, pts, T_cube):
         """Min distance (m) of points to the trophy base (hex prism as its circumscribed cylinder) and the cube."""
-        pb = transform(C.inv_T(self.T_rb), pts)
-        rr = np.linalg.norm(pb[:, :2], axis=1) - C.BASE_HEX_R
-        dz = np.maximum(pb[:, 2] - C.BASE_TOP_Z, -pb[:, 2])
-        d_base = np.where((rr > 0) & (dz > 0), np.hypot(rr, dz), np.maximum(rr, dz))
         d_cube = C.box_sdf(pts, T_cube, np.full(3, C.CUBE_HALF))
-        return float(min(d_base.min(), d_cube.min()))
+        return min(self.base_clearance(pts), float(d_cube.min()))
 
     def clear_lift(self, T, hq, T_cube, step=0.005, max_lift=0.25):
         """How far (m) a free-space target must rise for the hand hull to clear the trophy and the cube."""
@@ -449,7 +441,7 @@ class Retargeter:
         import mujoco
         if self._selfc is None:
             import retarget_mjcf as M
-            m = mujoco.MjModel.from_xml_string(M.build_xml(root_link=None, include_table=False))
+            m = mujoco.MjModel.from_xml_string(M.build_xml())
             body = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)  # noqa: E731
             geoms = lambda b: [g for g in range(m.ngeom) if m.geom_bodyid[g] == b]  # noqa: E731
             mov = [g for n in SELF_MOVING for g in geoms(body(C.PREFIX + n))]
@@ -656,7 +648,7 @@ class Retargeter:
         if trk is None:
             raise RuntimeError("no valid right-hand frames")
         C_start_r = T_rs @ demo["cube_start"]
-        key = (name, C_start_r.round(9).tobytes(), self.inhand_override is None)
+        key = (name, C_start_r.round(9).tobytes())
         if getattr(self, "_plan_memo", None) is not None and self._plan_memo[0] == key:
             plan, n_cand, tried, self.ik = self._plan_memo[1]   # same clip, another release profile
         else:
@@ -908,8 +900,8 @@ class Retargeter:
             release_profile=profile,
             contact_plan=dict(grasp=plan.get("grasp"), waist_used=bool(plan.get("waist")),
                               grasp_symmetry=plan["k"],
-                              inhand_source=("isaac replay (--inhand)" if self.inhand_override is not None
-                                             else self.grasps[plan["gi"]]["delta_source"]), tilt_deg=plan["tilt"], seat_symmetry=plan["m"],
+                              inhand_source=self.grasps[plan["gi"]]["delta_source"],
+                              tilt_deg=plan["tilt"], seat_symmetry=plan["m"],
                               wrist_rotation_deg=plan["rot_deg"], feasible=plan["feasible"],
                               wrist_limit_margin_deg=plan.get("wrist_margin_deg"), score=plan.get("score"),
                               elbow_max_deg=plan.get("elbow_max_deg"), release_dz_mm=plan.get("release_dz", 0) * 1000,
@@ -955,9 +947,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("demos", nargs="*", default=[os.path.join(C.ROOT, "demos", "trial_*")])
     ap.add_argument("--out", default=C.RETARGET)
-    ap.add_argument("--inhand", default="",
-                    help="Directory of Isaac replay outputs (<clip>/verify.json): re-plan each clip's insertion "
-                         "with the in-hand cube pose the replay measured (inhand_T_hand_cube_measured).")
     ap.add_argument("--summary", default=None,
                     help="Batch summary path (default <out>/summary.json); '' to skip (one job task per clip).")
     ap.add_argument("--strict", action="store_true",
@@ -985,15 +974,6 @@ def main():
     for d in dirs:
         name = os.path.basename(os.path.normpath(d))
         demo = dict(np.load(os.path.join(d, "demo.npz"), allow_pickle=False))
-        rt.inhand_override = None
-        if args.inhand:
-            vj = os.path.join(args.inhand, name, "verify.json")
-            prev = os.path.join(args.out, name, "gr1t2.npz")
-            if os.path.isfile(vj) and os.path.isfile(prev):
-                meas = json.loads(Path(vj).read_text(encoding="utf-8")).get("inhand_T_hand_cube_measured")
-                if meas is not None:
-                    Gk_prev = np.load(prev)["T_hand_cube"]
-                    rt.inhand_override = np.array(meas) @ C.inv_T(Gk_prev)
         od = os.path.join(args.out, name)
         os.makedirs(od, exist_ok=True)
         for stale in ("gr1t2.npz", "retarget_report.json", "skipped.json"):

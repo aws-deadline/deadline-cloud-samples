@@ -65,7 +65,6 @@ def main():
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--base-model", required=True)
     ap.add_argument("--instruction-file", required=True)
-    ap.add_argument("--strict", default="true", choices=["true", "false"])
     ap.add_argument("--seed", type=int, default=-1,
                     help=">= 0: torch.manual_seed / numpy seed once at load (reproducible flow-matching noise "
                          "sequence for a run). -1 = unseeded.")
@@ -83,7 +82,7 @@ def main():
 
     instruction = Path(a.instruction_file).read_text(encoding="utf-8").strip()
     t0 = time.time()
-    pol = gpl.TrophyPolicy(a.checkpoint, a.base_model, instruction, strict=a.strict == "true")
+    pol = gpl.TrophyPolicy(a.checkpoint, a.base_model, instruction)
     if a.seed >= 0:
         torch.manual_seed(a.seed)
         np.random.seed(a.seed)
