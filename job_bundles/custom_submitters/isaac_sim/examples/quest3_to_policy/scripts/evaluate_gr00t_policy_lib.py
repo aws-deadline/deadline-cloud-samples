@@ -1,32 +1,34 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """GR00T N1.7 policy over the trophy GR1 layout: 29-vector <-> Isaac-GR00T observation / action dicts.
 
-The 29-vector is augment_mimicgen_build_dataset.py's order: left_arm 7 | right_arm 7 | left_hand 6 | right_hand 6 | waist 3.
+The 29-vector is the gr1_common.GROUPS order: left_arm 7 | right_arm 7 | left_hand 6 | right_hand 6 | waist 3.
 """
 
 from __future__ import annotations
 
+import os
+import sys
 import time
 
 import numpy as np
 
-GROUPS = [("left_arm", 7), ("right_arm", 7), ("left_hand", 6), ("right_hand", 6), ("waist", 3)]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import GROUPS  # noqa: E402
+
 SLICES = {}
 _i = 0
-for _g, _n in GROUPS:
-    SLICES[_g] = slice(_i, _i + _n)
-    _i += _n
-VIDEO_KEY = "ego_view_bg_crop_pad_res256_freq20"
+for _g, _joints in GROUPS:
+    SLICES[_g] = slice(_i, _i + len(_joints))
+    _i += len(_joints)
 EMBODIMENT_TAG = "ROBOCASA_GR1_TABLETOP"
-CHUNK = 8
 
 
 class TrophyPolicy:
-    def __init__(self, ckpt_dir, base_dir, instruction, device="cuda:0", strict=True):
+    def __init__(self, ckpt_dir, base_dir, instruction, device="cuda:0"):
         import gr00t_offline
 
         t0 = time.time()
-        self.policy = gr00t_offline.make_policy(ckpt_dir, base_dir, EMBODIMENT_TAG, device=device, strict=strict)
+        self.policy = gr00t_offline.make_policy(ckpt_dir, base_dir, EMBODIMENT_TAG, device=device)
         self.instruction = instruction
         self.load_s = time.time() - t0
         mc = self.policy.get_modality_config()

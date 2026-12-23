@@ -76,6 +76,19 @@ def meshes_digest(mesh_dir):
 def build(out, scripts):
     lock = json.loads(Path(LOCK).read_text(encoding="utf-8"))
     lock_id = sha256(LOCK)
+    # The task's own files, replaced even when the kit is already built, so edits and deletions take effect.
+    # retarget/assets holds the downloaded and derived robot files, so it stays.
+    os.makedirs(os.path.join(out, "scripts"), exist_ok=True)
+    for f in glob.glob(os.path.join(out, "scripts", "retarget_*.py")):
+        os.remove(f)
+    shutil.rmtree(os.path.join(out, "retarget", "grasps"), ignore_errors=True)
+    shutil.rmtree(os.path.join(out, "assets"), ignore_errors=True)
+    for f in glob.glob(os.path.join(scripts, "retarget_*.py")):
+        shutil.copy2(f, os.path.join(out, "scripts"))
+    task = os.path.join(scripts, "trophy_task")
+    shutil.copytree(os.path.join(task, "retarget"), os.path.join(out, "retarget"), dirs_exist_ok=True)
+    shutil.copytree(os.path.join(task, "assets"), os.path.join(out, "assets"), dirs_exist_ok=True)
+
     marker = os.path.join(out, "robot_kit.json")
     if os.path.isfile(marker) and json.loads(Path(marker).read_text(encoding="utf-8")).get("lock_sha256") == lock_id:
         print(f"[robot] kit already built at {out}")
@@ -117,13 +130,6 @@ def build(out, scripts):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    # The task's own files: scripts and trophy geometry from the bundle.
-    os.makedirs(os.path.join(out, "scripts"), exist_ok=True)
-    for f in glob.glob(os.path.join(scripts, "retarget_*.py")):
-        shutil.copy2(f, os.path.join(out, "scripts"))
-    task = os.path.join(scripts, "trophy_task")
-    shutil.copytree(os.path.join(task, "retarget"), os.path.join(out, "retarget"), dirs_exist_ok=True)
-    shutil.copytree(os.path.join(task, "assets"), os.path.join(out, "assets"), dirs_exist_ok=True)
     with open(marker, "w") as f:
         json.dump({"lock_sha256": lock_id, "urdf_sha256": got_urdf, "meshes_digest": got_meshes,
                    "sources": [{k: d[k] for k in ("url", "sha256", "license")} for d in lock["downloads"]]},

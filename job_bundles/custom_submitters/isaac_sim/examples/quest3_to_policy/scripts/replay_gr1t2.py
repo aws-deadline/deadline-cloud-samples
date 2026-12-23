@@ -8,7 +8,7 @@ decimation 6 (20 Hz control). Differences, all deliberate:
   * the action is a JointPositionAction on gr1t2.npz's joint_names (arms, waist, all 22 hand joints) instead of
     the Pink IK action: the IK was solved offline (same Pink tasks), so the replay plays joint targets and no
     USD->URDF conversion or Pink import happens on the worker;
-  * the steering wheel is replaced by the trophy: assets/build/trophy.usda's TrophyBase and DeadlineCloudCube
+  * the steering wheel is replaced by the trophy: trophy_scene/trophy.usda's TrophyBase and DeadlineCloudCube
     prims, each spawned as its own RigidObject through a two-line wrapper layer (Isaac Lab spawns a file's
     default prim, and trophy.usda holds both bodies under /World);
   * an ego camera at the Isaac Lab GR1T2 robot_pov_cam pose (exhaustpipe_gr1t2_base_env_cfg.py), rendered square
@@ -33,28 +33,28 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import video_policy as vp  # noqa: E402
 import verify_metrics as vm  # noqa: E402
+from gr1_common import DEFAULT_BASE_FRICTION, DEFAULT_MIMIC, FRICTION, base_friction_desc  # noqa: E402
 
 
 def parse_args():
     p = argparse.ArgumentParser(description="Replay a GR1T2 trophy clip and verify the seat.")
     p.add_argument("--clip-dir", required=True, help="Directory holding gr1t2.npz for this clip.")
     p.add_argument("--trophy-dir", required=True, help="trophy.usda, rest_pose.json, hulls.npz.")
-    p.add_argument("--demo-dir", default="", help="Step 1's demos/<clip>/ (build_summary.json flags are copied "
+    p.add_argument("--demo-dir", default="", help="The dataset's demos/<clip>/ (build_summary.json flags are copied "
                                                   "into verify.json).")
     p.add_argument("--output-dir", required=True)
     p.add_argument("--settle-s", type=float, default=1.5, help="Hold the last target this long, then score.")
     p.add_argument("--video", default="true", choices=["true", "false"])
     p.add_argument("--video-size", type=int, default=640)
     p.add_argument("--small-size", type=int, default=256)
-    p.add_argument("--mimic", default="hard", choices=["hard", "usd"],
+    p.add_argument("--mimic", default=DEFAULT_MIMIC, choices=["hard", "usd"],
                    help="hard: make the finger mimic joints rigid couplings (naturalFrequency = dampingRatio = 0, "
                         "PhysX's hard-constraint setting), as the Fourier hand's linkage is. usd: keep the asset's "
                         "compliant values (17184 / 558), under which the intermediate links bend back ~0.55 rad "
                         "against the cube while the proximal joints track, so pad contacts carry almost no load.")
     p.add_argument("--aa", default="FXAA", choices=["DLSS", "FXAA", "TAA", "DLAA", "Off"],
-                   help="RTX anti-aliasing. FXAA (default) has no temporal history: with DLSS a teleported cube left "
-                        "a translucent ghost for ~60 frames in batched augmentation episodes.")
-    p.add_argument("--base-friction", default="0.3,0.3,min",
+                   help="RTX anti-aliasing. On Isaac Sim 6.2, FXAA, TAA and Off render as DLAA (isaaclab_compat.py).")
+    p.add_argument("--base-friction", default=DEFAULT_BASE_FRICTION,
                    help="Trophy base physics material: static,dynamic,combine. Default 0.3,0.3,min: PLA on PLA, and "
                         "'min' makes every cube-base contact use it, while cube-finger contacts keep their own friction. "
                         "The asset's PLA (0.6/0.5, average) with the cube's 0.9/0.8 gave about 0.75 and a +-3 mm "
@@ -194,6 +194,8 @@ def look_at_quat_world(eye, target):
     y /= np.linalg.norm(y)
     z = np.cross(x, y)
     return mat_to_quat_wxyz(np.column_stack([x, y, z]))
+
+
 COLLISION = dict(contact_offset=0.002, rest_offset=0.0)
 
 
@@ -207,7 +209,7 @@ class TrophySceneCfg(InteractiveSceneCfg):
         init_state=AssetBaseCfg.InitialStateCfg(pos=[0.0, 0.55, TABLE_TOP_Z / 2], rot=ilc.quat((1.0, 0.0, 0.0, 0.0))),
         spawn=sim_utils.CuboidCfg(
             size=(2.474, 0.762, TABLE_TOP_Z),
-            collision_props=sim_utils.CollisionPropertiesCfg(contact_offset=0.002, rest_offset=0.0),
+            collision_props=sim_utils.CollisionPropertiesCfg(**COLLISION),
             physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.6, dynamic_friction=0.5),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.72, 0.70, 0.66), roughness=0.8)),
     )
@@ -448,8 +450,8 @@ def main():
                            rot_wxyz_world=list(look_at_quat_world(EGO_EYE, EGO_TARGET)), focal_length_mm=EGO_FOCAL_MM,
                            horizontal_aperture_mm=20.955, sizes=[args.video_size, args.small_size]),
                scene=dict(table="static box 2.474 x 0.762, top 0.994 m (packing table footprint), no props",
-                          base="kinematic (stationary)", friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5",
-                          antialiasing=args.aa, base_friction=base_friction_desc(),
+                          base="kinematic (stationary)", friction=FRICTION,
+                          antialiasing=args.aa, base_friction=base_friction_desc(ARGS.base_friction),
                           mimic=(f"hard ({MIMIC_EDITS['joints']} joints)" if args.mimic == "hard" else
                                  "usd compliant (naturalFrequency 17184, dampingRatio 558)")),
                seat_symmetry_planned=int(d["seat_symmetry"]), wall_s=time.time() - t0, versions=versions(),
@@ -462,12 +464,6 @@ def main():
         f"{res['max_penetration_mm']}")
     env.close()
     return vp.task_exit_code(1, want_video, video_status)
-
-
-def base_friction_desc():
-    if BASE_FRICTION is None:
-        return "asset PLA 0.6/0.5 (average)"
-    return f"{BASE_FRICTION[0]}/{BASE_FRICTION[1]} combine {BASE_FRICTION[2]} (cube-base contact)"
 
 
 def demo_info(demo_dir):

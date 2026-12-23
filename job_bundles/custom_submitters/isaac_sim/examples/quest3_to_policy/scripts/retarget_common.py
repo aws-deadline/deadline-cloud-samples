@@ -35,7 +35,6 @@ PREFIX = "GR1T2_fourier_hand_6dof_"
 # ---------------------------------------------------------------- placement --
 ROBOT_POS_W = np.array([0.0, 0.0, 0.93])          # pickplace_gr1t2_env_cfg.py robot init_state
 ROBOT_QUAT_W = np.array([0.7071, 0.0, 0.0, 0.7071])  # wxyz, yaw +90 deg
-TABLE_POS_W = np.array([0.0, 0.55, 0.0])           # packing_table init_state
 TABLE_TOP_Z_W = 0.994   # packing_table.usd: boundingCube collider top (measured from the USD)
 # The trophy base (sheet origin) pose on the table is retarget/placement.json (load_placement).
 BASE_DROP_M = 0.001     # spawn the base 1 mm above the table and let it settle
@@ -67,8 +66,6 @@ OUTPUT_JOINTS = ARM_JOINTS["left"] + ARM_JOINTS["right"] + WAIST_JOINTS + HAND_J
 MIMIC = {f"{s}_{f}_intermediate_joint": (f"{s}_{f}_proximal_joint", m)
          for s in "LR" for f, m in (("index", 1.128), ("middle", 1.128), ("ring", 1.128), ("pinky", 1.128))}
 MIMIC.update({f"{s}_thumb_distal_joint": (f"{s}_thumb_proximal_pitch_joint", 0.974) for s in "LR"})
-
-# Exact multipliers are read from the URDF at load time (load_mimic) and override these defaults.
 
 # Initial joint positions, pickplace_gr1t2_env_cfg.py ObjectTableSceneCfg.robot.init_state.
 INIT_JOINT_POS = {"right_elbow_pitch_joint": -1.5708, "left_elbow_pitch_joint": -1.5708}

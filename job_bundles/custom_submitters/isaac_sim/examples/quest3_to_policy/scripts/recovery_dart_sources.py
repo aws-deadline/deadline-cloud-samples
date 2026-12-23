@@ -11,15 +11,12 @@ Usage: python recovery_dart_sources.py --dataset DIR --stage-dir TMP [--aug-per-
 """
 
 import argparse
-import json
 import os
 import shutil
 import sys
 
-
-def read_json(path):
-    with open(path) as f:
-        return json.load(f)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import read_json  # noqa: E402
 
 
 def select(dataset, aug_per_clip):

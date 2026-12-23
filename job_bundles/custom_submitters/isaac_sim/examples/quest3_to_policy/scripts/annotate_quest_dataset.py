@@ -193,7 +193,7 @@ def main(argv=None):
     try:
         clips = qc.list_sessions(a.clips_dir)
         if a.num_clips > len(clips):
-            raise common.InputError("NumClips=%d, but ClipsDir has %d clips" % (a.num_clips, len(clips)))
+            raise common.InputError("NumClips=%d, but SessionsDir has %d clips" % (a.num_clips, len(clips)))
         clips = clips[:a.num_clips]
         scene_path = common.resolve_file(a.scene, a.clips_dir, "scene.json")
     except common.InputError as exc:
@@ -202,16 +202,15 @@ def main(argv=None):
     task = common.read_text_file(a.task_file)
     if not task and scene_path:
         task = str(common.load_json(scene_path).get("task") or "")
+    ann_root = os.path.join(a.output_dir, "annotations", "clips")
     if not task:  # the first session header's task
-        ann_root0 = os.path.join(a.output_dir, "annotations", "clips")
-        p0 = os.path.join(ann_root0, clips[0][0], "annotation.json")
+        p0 = os.path.join(ann_root, clips[0][0], "annotation.json")
         task = str((json.loads(Path(p0).read_text(encoding="utf-8")).get("task") if os.path.isfile(p0) else "") or "")
     task = task or "demonstration"
 
-    ann_root = os.path.join(a.output_dir, "annotations", "clips")
     missing = [c for c, _ in clips if not os.path.isfile(os.path.join(ann_root, c, "annotation.json"))]
     if missing:
-        print("ERROR: step 3 wrote no annotation for %s" % missing, file=sys.stderr)
+        print("ERROR: step 2 wrote no annotation for %s" % missing, file=sys.stderr)
         return 1
 
     ds = os.path.join(a.output_dir, "dataset")
