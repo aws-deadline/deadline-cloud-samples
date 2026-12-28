@@ -877,7 +877,7 @@ parameterDefinitions:
   objectType: DIRECTORY
   dataFlow: IN
   default: ''
-  description: The evaluate job's eval_results/ (episodes CSV, videos, frames). Empty = eval_results/ next to EvalSummary;
+  description: The evaluate job's eval_results/ (episodes CSV, videos, frames). Empty = eval_results/ next to the evaluation summary;
     absent = a summary-only report.
   userInterface:
     control: CHOOSE_DIRECTORY
@@ -1205,7 +1205,7 @@ steps:
         [ -z "$PAI_PLACEMENT_FILE" ] || export RETARGET_PLACEMENT="$PAI_PLACEMENT_FILE"
         CLIP="$(bash "$PAI_SCRIPT_DIR/pai_python.sh" "$PAI_SCRIPT_DIR/augment_mimicgen_tool.py" clip \
           "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.NumClips}})"
-        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }
         echo "=== Retarget: clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: $CLIP ==="
         test -d "$DATASET/demos/$CLIP" || { echo "ERROR: the input dataset has no demos/$CLIP" >&2; exit 1; }
         # ReleaseVariants is an allowedValues parameter: safe to interpolate.
@@ -1261,14 +1261,14 @@ steps:
         export PAI_SEAT_POS_TOL_MM={{Param.Sim_SeatPosTolMm}} PAI_SEAT_ROT_TOL_DEG={{Param.Sim_SeatRotTolDeg}}
         TOOL=(bash "$PAI_SCRIPT_DIR/pai_python.sh" "$PAI_SCRIPT_DIR/augment_mimicgen_tool.py")
         CLIP="$("${TOOL[@]}" clip "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.NumClips}})"
-        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }
         echo "=== Validate: clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: $CLIP ==="
         if [ -f "$OUT/retarget/$CLIP/skipped.json" ]; then
           "${TOOL[@]}" mark-skipped --output-dir "$OUT/replay" --clip "$CLIP" \
             --reason-file "$OUT/retarget/$CLIP/skipped.json"
           exit 0
         fi
-        test -f "$OUT/retarget/$CLIP/gr1t2.npz" || { echo "ERROR: no retarget/$CLIP/gr1t2.npz from step 1" >&2; exit 1; }
+        test -f "$OUT/retarget/$CLIP/gr1t2.npz" || { echo "ERROR: no retarget/$CLIP/gr1t2.npz from Retarget to Robot" >&2; exit 1; }
         replay() {  # replay <plan dir> <output root> <phase>: writes <root>/<basename of plan dir>/
           bash "$PAI_SCRIPT_DIR/run_step.sh" --workload augment_mimicgen --phase "${3}_$CLIP" --output-dir "$OUT" \
             --timeout {{Param.augment_StepTimeoutSeconds}} --input "files=$SCENE" \
@@ -1342,7 +1342,7 @@ steps:
         export PAI_SEAT_POS_TOL_MM={{Param.Sim_SeatPosTolMm}} PAI_SEAT_ROT_TOL_DEG={{Param.Sim_SeatRotTolDeg}}
         TOOL=(bash "$PAI_SCRIPT_DIR/pai_python.sh" "$PAI_SCRIPT_DIR/augment_mimicgen_tool.py")
         CLIP="$("${TOOL[@]}" clip "$DATASET/demos/clips.txt" {{Task.Param.ClipIndex}} {{Param.NumClips}})"
-        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }  # clip-skip
+        [ -n "$CLIP" ] || { echo "clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: the input has fewer clips, nothing to do"; exit 0; }
         AUG="$OUT/aug/$CLIP"
         mkdir -p "$AUG"
         echo "=== Augment: clip {{Task.Param.ClipIndex}} of {{Param.NumClips}}: $CLIP ==="
@@ -1746,7 +1746,7 @@ steps:
           '{{Task.File.BackboneId}}' '{{Task.File.BackboneRevision}}'
         MODEL_ID="$(cat '{{Task.File.ModelId}}')"
         MODEL_REV="$(cat '{{Task.File.ModelRevision}}')"
-        export GR00T_BACKBONE_DIR="$BACKBONE" GR00T_WEIGHTS_DIR="$WEIGHTS"
+        export GR00T_BACKBONE_DIR="$BACKBONE"
         echo "[train] base model: $MODEL_ID@$MODEL_REV at $WEIGHTS"
 
         # Optimizer / TuneVLLN / ActionRep / ImageAugment / TuneBackbone are allowedValues parameters.
@@ -1776,45 +1776,18 @@ steps:
   stepEnvironments:
   - name: HuggingFaceToken
     description: With HuggingFaceTokenSecret set, reads that Secrets Manager secret with the queue role and exports it as HF_TOKEN,
-      redacted in session logs. Only this step gets it. Needs secretsmanager:GetSecretValue on the secret (and kms:Decrypt for a customer managed key).
+      redacted in session logs. Only the fine-tune and evaluate steps get it. Needs secretsmanager:GetSecretValue on the secret (and kms:Decrypt for a customer managed key).
     script:
       actions:
         onEnter:
           command: bash
           args:
-          - '{{Env.File.Enter}}'
+          - '{{Param.JobScriptDir}}/hf_token_env.sh'
+          - '{{Env.File.SecretId}}'
       embeddedFiles:
       - name: SecretId
         type: TEXT
         data: '{{Param.HuggingFaceTokenSecret}}'
-      - name: Enter
-        type: TEXT
-        data: |
-          set -euo pipefail
-          SECRET_ID="$(cat '{{Env.File.SecretId}}')"
-          if [ -z "$SECRET_ID" ]; then
-            echo "No HuggingFaceTokenSecret: Hugging Face downloads are anonymous."
-            exit 0
-          fi
-          command -v aws >/dev/null || { echo "ERROR: HuggingFaceTokenSecret is set but the AWS CLI is not on PATH" >&2; exit 1; }
-          RAW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)" \
-            || { echo "ERROR: could not read secret $SECRET_ID (does the queue role allow secretsmanager:GetSecretValue?)" >&2; exit 1; }
-          # Plain text, or JSON with an HF_TOKEN or token key (or a single key).
-          TOKEN="$(printf '%s' "$RAW" | python3 -c '
-          import json, sys
-          raw = sys.stdin.read().strip()
-          try:
-              d = json.loads(raw)
-          except ValueError:
-              d = raw
-          if isinstance(d, dict):
-              d = d.get("HF_TOKEN") or d.get("token") or (next(iter(d.values())) if len(d) == 1 else "")
-          print(d if isinstance(d, str) else "")
-          ')"
-          unset RAW
-          [ -n "$TOKEN" ] || { echo "ERROR: secret $SECRET_ID holds no token (plain text, or JSON with HF_TOKEN or token)" >&2; exit 1; }
-          echo "openjd_redacted_env: HF_TOKEN=$TOKEN"
-          echo "HF_TOKEN set from $SECRET_ID"
 - name: 'evaluate: Evaluate Policy in Simulation'
   description: One scenario shard x policy seed of closed-loop episodes (GPU).
   parameterSpace:
@@ -1901,45 +1874,18 @@ steps:
   stepEnvironments:
   - name: HuggingFaceToken
     description: With HuggingFaceTokenSecret set, reads that Secrets Manager secret with the queue role and exports it as HF_TOKEN,
-      redacted in session logs. Only this step gets it. Needs secretsmanager:GetSecretValue on the secret (and kms:Decrypt for a customer managed key).
+      redacted in session logs. Only the fine-tune and evaluate steps get it. Needs secretsmanager:GetSecretValue on the secret (and kms:Decrypt for a customer managed key).
     script:
       actions:
         onEnter:
           command: bash
           args:
-          - '{{Env.File.Enter}}'
+          - '{{Param.JobScriptDir}}/hf_token_env.sh'
+          - '{{Env.File.SecretId}}'
       embeddedFiles:
       - name: SecretId
         type: TEXT
         data: '{{Param.HuggingFaceTokenSecret}}'
-      - name: Enter
-        type: TEXT
-        data: |
-          set -euo pipefail
-          SECRET_ID="$(cat '{{Env.File.SecretId}}')"
-          if [ -z "$SECRET_ID" ]; then
-            echo "No HuggingFaceTokenSecret: Hugging Face downloads are anonymous."
-            exit 0
-          fi
-          command -v aws >/dev/null || { echo "ERROR: HuggingFaceTokenSecret is set but the AWS CLI is not on PATH" >&2; exit 1; }
-          RAW="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --query SecretString --output text)" \
-            || { echo "ERROR: could not read secret $SECRET_ID (does the queue role allow secretsmanager:GetSecretValue?)" >&2; exit 1; }
-          # Plain text, or JSON with an HF_TOKEN or token key (or a single key).
-          TOKEN="$(printf '%s' "$RAW" | python3 -c '
-          import json, sys
-          raw = sys.stdin.read().strip()
-          try:
-              d = json.loads(raw)
-          except ValueError:
-              d = raw
-          if isinstance(d, dict):
-              d = d.get("HF_TOKEN") or d.get("token") or (next(iter(d.values())) if len(d) == 1 else "")
-          print(d if isinstance(d, str) else "")
-          ')"
-          unset RAW
-          [ -n "$TOKEN" ] || { echo "ERROR: secret $SECRET_ID holds no token (plain text, or JSON with HF_TOKEN or token)" >&2; exit 1; }
-          echo "openjd_redacted_env: HF_TOKEN=$TOKEN"
-          echo "HF_TOKEN set from $SECRET_ID"
 - name: 'evaluate: Summarize Evaluation'
   description: eval_summary.json + eval_results/ from every shard (CPU).
   hostRequirements:

@@ -5,6 +5,9 @@ rules, and a scan for identifiers that don't belong in a public sample."""
 
 from __future__ import annotations
 
+import argparse
+import importlib
+import json
 import os
 import re
 import subprocess
@@ -139,7 +142,11 @@ def test_gates_fail_closed(which: str, var: str, param: str, value: str | None, 
     assert r.returncode == code, r.stderr
     if code:
         assert f"-p {param}=true" in r.stderr
-        url = "NVIDIA_Omniverse_License_Agreement" if which == "omniverse" else "huggingface.co/nvidia/GR00T"
+        url = (
+            "NVIDIA_Omniverse_License_Agreement"
+            if which == "omniverse"
+            else "huggingface.co/nvidia/GR00T"
+        )
         assert url in r.stderr
 
 
@@ -184,7 +191,11 @@ def test_hugging_face_token_environment(
     files = {f["name"]: f["data"] for f in env_t["script"]["embeddedFiles"]}
     assert files["SecretId"] == "{{Param.HuggingFaceTokenSecret}}"
     secret_id = tmp_path / "secret_id"
-    script = files["Enter"].replace("{{Env.File.SecretId}}", str(secret_id))
+    assert env_t["script"]["actions"]["onEnter"]["args"] == [
+        "{{Param.JobScriptDir}}/hf_token_env.sh",
+        "{{Env.File.SecretId}}",
+    ]
+    cmd = ["bash", str(SCRIPTS / "hf_token_env.sh"), str(secret_id)]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "aws").write_text(f"#!/bin/sh\ncat <<'EOF'\n{secret}\nEOF\n")
@@ -193,11 +204,11 @@ def test_hugging_face_token_environment(
     env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
     secret_id.write_text("")
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, check=False)
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     assert r.returncode == 0 and "openjd_redacted_env" not in r.stdout
 
     secret_id.write_text("arn:aws:secretsmanager:us-west-2:111122223333:secret:hf")
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, check=False)
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     assert r.returncode == 0, r.stderr
     lines = [ln for ln in r.stdout.splitlines() if token in ln]
     assert lines == [
@@ -207,7 +218,11 @@ def test_hugging_face_token_environment(
     # The token stays only for the model download.
     fetch = (SCRIPTS / "gr00t_fetch.sh").read_text(encoding="utf-8")
     model = fetch[fetch.index("gr00t_fetch_model() {") :]
-    assert model.index('gr00t_fetch.py" model') < model.index("unset HF_TOKEN") < model.index("WEIGHTS=")
+    assert (
+        model.index('gr00t_fetch.py" model')
+        < model.index("unset HF_TOKEN")
+        < model.index("WEIGHTS=")
+    )
 
 
 def test_quick_run_defaults(template: dict) -> None:
@@ -322,6 +337,146 @@ def test_synthetic_takes_become_trophy_demos(annotated: Path) -> None:
             assert 0 < int(z["grasp_frame"]) < int(z["release_frame"]) < len(z["t"])
             start = z["cube_start"][:3, 3]
             assert np.allclose(start[:2], spots[clip[-1]], atol=0.004), clip
+
+
+def test_joint_layout_is_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Checkpoints and datasets store this order, so a reorder breaks the existing ones."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    gr1 = importlib.import_module("gr1_common")
+    arm = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow_pitch"]
+    arm += ["wrist_yaw", "wrist_roll", "wrist_pitch"]
+    hand = ["index_proximal", "middle_proximal", "ring_proximal", "pinky_proximal"]
+    hand += ["thumb_proximal_yaw", "thumb_proximal_pitch"]
+    expected = [f"{side}_{j}_joint" for side in ("left", "right") for j in arm]
+    expected += [f"{side}_{j}_joint" for side in ("L", "R") for j in hand]
+    expected += ["waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"]
+    assert gr1.NAMES == expected
+    assert [(g, len(joints)) for g, joints in gr1.GROUPS] == [
+        ("left_arm", 7),
+        ("right_arm", 7),
+        ("left_hand", 6),
+        ("right_hand", 6),
+        ("waist", 3),
+    ]
+
+
+def test_sim_defaults_match_the_evaluation(template: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With other defaults, the parity check would refuse the job's own training data."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    gr1 = importlib.import_module("gr1_common")
+    defaults = {p["name"]: p.get("default") for p in template["parameterDefinitions"]}
+    assert defaults["Sim_BaseFriction"] == gr1.DEFAULT_BASE_FRICTION
+    assert defaults["Sim_Mimic"] == gr1.DEFAULT_MIMIC
+
+
+def simulation(engine: str = "isaaclab", **scene: Any) -> dict:
+    """A dataset's meta/simulation.json with the settings the evaluation uses."""
+    base = {
+        "antialiasing": "DLAA",
+        "base_friction": "0.3/0.3 combine min (cube-base contact)",
+        "mimic": "hard (10 joints)",
+        "friction": "robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5",
+    }
+    return {"engine": engine, "scene": {**base, **scene}}
+
+
+RECOVERY = "isaaclab (recovery batch)"
+
+
+@pytest.mark.parametrize(
+    "sims,policy,code,status",
+    [
+        ([simulation()], "refuse", 0, "match"),
+        ([simulation(), simulation()], "refuse", 0, "match"),
+        # What the job writes: the same settings, with the producing step in the engine's name.
+        ([simulation(), simulation(RECOVERY)], "refuse", 0, "match"),
+        ([simulation(), simulation(mimic="usd")], "refuse", 3, "mismatch"),
+        ([simulation(mimic="usd"), simulation()], "warn", 0, "mismatch"),
+        # A mismatch outranks a setting that isn't recorded.
+        ([simulation(mimic="usd"), simulation(friction=None)], "refuse", 3, "mismatch"),
+        ([simulation(), simulation(friction=None)], "refuse", 0, "unknown"),
+        ([simulation(), None], "refuse", 0, "unknown"),
+        ([None, simulation(mimic="usd")], "refuse", 3, "mismatch"),
+        ([None, None], "refuse", 0, "no_reference"),
+    ],
+)
+def test_sim_parity_checks_every_dataset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sims: list,
+    policy: str,
+    code: int,
+    status: str,
+) -> None:
+    """From the training datasets' simulation.json (None = no file), through the checkpoint, to the check."""
+    datasets, checkpoint = [], tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    for i, sim in enumerate(sims):
+        meta = tmp_path / f"dataset_{i}" / "meta"
+        meta.mkdir(parents=True)
+        datasets.append(str(meta.parent))
+        if sim is not None:
+            (meta / "simulation.json").write_text(json.dumps(sim))
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    train = importlib.import_module("train_gr00t_train")
+    train.write_simulation(argparse.Namespace(dataset=",".join(datasets)), str(checkpoint))
+
+    out = tmp_path / "parity.json"
+    cmd = [sys.executable, str(SCRIPTS / "evaluate_gr00t_parity.py"), "--aa", "DLAA"]
+    cmd += ["--checkpoint", str(checkpoint), "--policy", policy, "--out", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    assert r.returncode == code, r.stderr
+    assert json.loads(out.read_text())["status"] == status
+
+
+@pytest.mark.parametrize("status,warned", [("unknown", True), ("match", False)])
+def test_report_warns_about_unknown_sim_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, warned: bool
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    report = importlib.import_module("report_eval_render")
+    summary = {"episodes": 1, "successes": 0, "success_rate": 0.0, "ci95": [0.0, 0.79]}
+    row = {"key": "friction", "dataset": None, "eval": "x", "state": status}
+    shards = {"shards": [{"shard": 1, "parity": {"status": status, "rows": [row]}}]}
+    page, _ = report.render(summary, [], shards, None, "Test", str(tmp_path), "")
+    assert ("parity is only partly checked" in page) == warned
+
+
+def test_robot_kit_follows_the_bundle(tmp_path: Path) -> None:
+    """A kit that is already built gets the bundle's current task files, and keeps its robot files."""
+    task = SCRIPTS / "trophy_task"
+    kit = tmp_path / "kit"
+    edited = {
+        "scripts/retarget_clips.py": SCRIPTS / "retarget_clips.py",
+        "retarget/placement.json": task / "retarget" / "placement.json",
+        "retarget/grasps/pinch3.json": task / "retarget" / "grasps" / "pinch3.json",
+        "assets/build/rest_pose.json": task / "assets" / "build" / "rest_pose.json",
+    }
+    deleted = ["scripts/retarget_old.py", "retarget/grasps/old.json", "assets/build/old.stl"]
+    robot = kit / "retarget" / "assets" / "gr1t2" / "robot.urdf"
+    for path in [*(kit / name for name in [*edited, *deleted]), robot]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("stale")
+    code = (
+        "import json, robot_assets as r\n"
+        f"kit = {str(kit)!r}\n"
+        "json.dump({'lock_sha256': r.sha256(r.LOCK)}, open(kit + '/robot_kit.json', 'w'))\n"
+        f"r.build(kit, {str(SCRIPTS)!r})\n"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=SCRIPTS,
+        capture_output=True,
+        text=True,
+        timeout=60,  # a marker that no longer matches would start the downloads
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    assert "kit already built" in r.stdout
+    for name, source in edited.items():
+        assert (kit / name).read_bytes() == source.read_bytes(), name
+    assert [name for name in deleted if (kit / name).exists()] == []
+    assert robot.read_text() == "stale"
 
 
 def test_bundle_has_no_private_identifiers() -> None:

@@ -23,12 +23,13 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from gr1_common import DEFAULT_MIMIC  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--batch-file", required=True)
 ap.add_argument("--trophy-dir", required=True)
 ap.add_argument("--output-dir", required=True)
-ap.add_argument("--mimic", default="hard", choices=["hard", "usd"])
+ap.add_argument("--mimic", default=DEFAULT_MIMIC, choices=["hard", "usd"])
 ap.add_argument("--video", default="true", choices=["true", "false"])
 ap.add_argument("--video-size", type=int, default=256)
 ap.add_argument("--render-size", type=int, default=640,
@@ -196,8 +197,8 @@ def main():
                    camera=dict(prim="EgoCam", sizes=[A.render_size, A.video_size]),
                    scene=dict(table="static box 2.474 x 0.762, top 0.994 m (packing table footprint), no props",
                               base="kinematic (stationary)",
-                              friction="robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5", antialiasing=A.aa,
-                              base_friction=RG.base_friction_desc(),
+                              friction=RG.FRICTION, antialiasing=A.aa,
+                              base_friction=RG.base_friction_desc(RG.ARGS.base_friction),
                               mimic=(f"hard ({RG.MIMIC_EDITS['joints']} joints)" if A.mimic == "hard" else "usd")),
                    seat_symmetry_planned=int(d["seat_symmetry"]), wall_s=time.time() - t0, plan_meta=meta,
                    augment=meta.get("augment"), versions=RG.versions())

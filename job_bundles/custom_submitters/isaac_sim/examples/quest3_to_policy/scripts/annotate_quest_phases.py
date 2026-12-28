@@ -39,7 +39,6 @@ OUT/annotations/clips/<clip>/demo/{demo.npz | unusable.json, build_summary.json}
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import re
@@ -50,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import annotate_quest_common as common  # noqa: E402
 from quest_capture import INDEX_TIP, THUMB_TIP  # noqa: E402
+from verify_metrics import cube_symmetries  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -64,19 +64,6 @@ INVALID_FRAC_MAX = 0.30
 
 
 # ------------------------------------------------------------------ helpers --
-
-
-def cube_group():
-    """The 24 proper rotations of a cube (signed permutation matrices, det +1)."""
-    out = []
-    for perm in itertools.permutations(range(3)):
-        for signs in itertools.product((1, -1), repeat=3):
-            M = np.zeros((3, 3))
-            for r, (c, s) in enumerate(zip(perm, signs)):
-                M[r, c] = s
-            if np.linalg.det(M) > 0:
-                out.append(M)
-    return np.array(out)
 
 
 def smooth(x, k=5):
@@ -405,20 +392,17 @@ def pick_place(ctx):
     jl = fill_nan_rows(hands[other]["j"])
     tips = [4, 9, 14, 19, 24]
 
-    def tipz(jc, s):
-        return common.to_world(T, jc * s[:, None, None])[:, tips, 2].min(1)
+    def tipz(jc):
+        return common.to_world(T, jc)[:, tips, 2].min(1)
 
     # Headset joints are metric: no depth correction. The anchors' ray scale is reported as a calibration check.
     info["anchorRayScale"] = {"grasp": round(s_g, 3), "release": round(s_r, 3)}
-    s_act = np.ones(n)
-    s_other_c, other_src = 1.0, "none (depth correction off)"
-    s_other = np.full(n, s_other_c)
-    rest_tip = float(np.median(tipz(jr, s_act)[:max(5, gi.get("onset", g) - 20)]))
+    rest_tip = float(np.median(tipz(jr)[:max(5, gi.get("onset", g) - 20)]))
 
     kp = {}
-    for side, s, jj in ((act, s_act, jr), (other, s_other, jl)):
+    for side, jj in ((act, jr), (other, jl)):
         h = hands[side]
-        js = common.to_world(T, jj * s[:, None, None])
+        js = common.to_world(T, jj)
         dev = root_consistency(jj[:, common.SOMA25_TO_21], h["R0"], h["valid"])
         Wt = np.tile(np.eye(4), (n, 1, 1))
         with np.errstate(invalid="ignore", divide="ignore"):
@@ -447,7 +431,6 @@ def pick_place(ctx):
         flags.append("%s_off_frame_active>30%%" % other)
     if inv_contact > 0:
         flags.append("%s_invalid_near_contact_%.0f%%" % (act, inv_contact * 100))
-    s_g = s_r = 1.0
     tipsz = kp[act]["js"][:, [THUMB_TIP, INDEX_TIP], 2].mean(1)
     lift = np.flatnonzero(tipsz[g:] > tipsz[g] + 0.03)
     lift_f = int(g + lift[0]) if len(lift) else None
@@ -469,7 +452,7 @@ def pick_place(ctx):
     Rg = Rot.from_matrix(Rw[g:g + 4]).mean().as_matrix()
     Rr = Rot.from_matrix(Rw[max(g + 1, rel - 4):rel]).mean().as_matrix()
     R_inhand = Rr @ Rg.T @ cube_start[:3, :3]
-    sym = cube_group() if scene["shape"] == "cube" else np.eye(3)[None]
+    sym = np.array(cube_symmetries()) if scene["shape"] == "cube" else np.eye(3)[None]
     cands = np.einsum("ij,sjk->sik", R_rest, sym)
     ang = np.array([Rot.from_matrix(c.T @ R_inhand).magnitude() * 180 / np.pi for c in cands])
     order = np.argsort(ang)
@@ -492,9 +475,7 @@ def pick_place(ctx):
         activeWindow={"frames": [a0, a1], "s": [round(float(t[a0]), 3), round(float(t[a1]), 3)]},
         graspFrame=int(g), releaseFrame=int(rel), graspS=round(float(t[g]), 3), releaseS=round(float(t[rel]), 3),
         closureOnsetFrame=gi["onset"], liftFrame=lift_f,
-        depthScale={"grasp": round(s_g, 3), "release": round(s_r, 3), other: round(s_other_c, 3),
-                    "%sSource" % other: other_src, "%sRestFingertipZmm" % act: round(rest_tip * 1000, 1),
-                    "mode": "off"},
+        restFingertipZmm=round(rest_tip * 1000, 1),
         rawAnchorErrorMm={"grasp": round(float(d_s[g]) * 1000, 1), "release": round(float(d_b[rel]) * 1000, 1),
                           "graspRayMiss": round(float(miss_s[g]) * 1000, 1),
                           "releaseRayMiss": round(float(miss_b[rel]) * 1000, 1)},
@@ -506,8 +487,6 @@ def pick_place(ctx):
               "inHandDiagonalTiltDeg": round(float(np.degrees(np.arccos(np.max(np.abs(diags @ up_body))))), 1)},
         heldApertureMm=round(gi["heldAperture"] * 1000, 1),
     )
-    s_right = s_act if act == "right" else s_other
-    s_left = s_act if act == "left" else s_other
     data = dict(
         t=t - t[0], fps_nominal=float(ctx["fps_nominal"]), fps_measured=info["fpsMeasured"], T_sheet_camera=T,
         right_kp=kp["right"]["kp21"].astype(np.float32), left_kp=kp["left"]["kp21"].astype(np.float32),
@@ -515,8 +494,6 @@ def pick_place(ctx):
         right_valid=hands["right"]["valid"], left_valid=hands["left"]["valid"],
         grasp_frame=np.int64(g), release_frame=np.int64(rel),
         cube_start=cube_start, cube_seated=cube_seated,
-        depth_scale=s_right, depth_scale_left=s_left,
-        depth_factors=np.array([s_g, s_r]),
         flags=np.array(flags, dtype=str),
         active_window=np.array([a0, a1]), right_aperture=ap,
         cube_yaw_deg=np.float64(yaw if yaw_ok else 0.0), seat_symmetry=sym[best],
@@ -737,7 +714,8 @@ def main(argv=None):
     # The frame clock is the importer's timeline (video frames, or a resampled grid).
     vi = timeline["video_info"]
     n = int(timeline["frames"])
-    t = np.load(os.path.join(tl_dir, "timeline.npz"))["t"]
+    with np.load(os.path.join(tl_dir, "timeline.npz")) as z:
+        t, T_world_head = z["t"], z["T_world_head"]
     t_src = timeline["time_source"]
     fps = 1 / float(np.median(np.diff(t))) if n > 1 else (vi["fps"] or 30.0)
     import_flags = list(timeline.get("flags") or [])
@@ -802,13 +780,12 @@ def main(argv=None):
             bounds[name] = [int(idx[0]), int(idx[-1])]
     success = bool(g is not None and rel is not None and "no_lift_after_grasp" not in info.get("flags", []))
 
-    # Per-frame arrays for the dataset (world = marker sheet frame; NaN where unknown).
+    # Per-frame arrays for the dataset (world = the task frame; NaN where unknown).
     arrays = {"t": t.astype(np.float64), "phase": ph, "camera_valid": cam_ok,
               "T_world_camera": T if camera_used else np.full((n, 4, 4), np.nan),
               "aperture": np.asarray(info.get("aperture", np.full(n, np.nan)), np.float32)}
     # The head (view) pose, separate from the camera pose when the video camera is offset.
-    tl = np.load(os.path.join(tl_dir, "timeline.npz"))
-    arrays["T_world_head"] = tl["T_world_head"] if camera_used else np.full((n, 4, 4), np.nan)
+    arrays["T_world_head"] = T_world_head if camera_used else np.full((n, 4, 4), np.nan)
     for side in ("right", "left"):
         h = hands[side]
         arrays["%s_kp_cam" % side] = h["j"][:, common.SOMA25_TO_21].astype(np.float32)
@@ -842,7 +819,7 @@ def main(argv=None):
         annotators_meta["hands"] = common.hands_model_info(hand_dir)
     if camera_used:
         annotators_meta["camera_pose"] = {k: v for k, v in common.load_json(os.path.join(cam_dir, "camera.json")).items()
-                                          if k in ("method", "source", "sheet", "median_reproj_px", "valid_fraction")}
+                                          if k in ("method", "source", "valid_fraction")}
     if "phases" in annotators:
         annotators_meta["phases"] = {"model": "rule-based (annotate_quest_phases.py)", "version": RULES_VERSION,
                                      "rules": info.get("rules"), "scene": os.path.basename(scene_path) if scene_path else None}

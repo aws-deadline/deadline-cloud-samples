@@ -296,14 +296,19 @@ def stream_safetensors(state_dict, path, metadata):
 
 def write_simulation(args, ck_dir):
     """checkpoint/simulation.json: the training datasets' meta/simulation.json (sim settings), for the evaluate
-    stage's parity check. Identical files are copied verbatim; differing ones are listed per dataset."""
+    stage's parity check. Identical files are copied verbatim. Otherwise they are listed per dataset, with {} for a dataset that has none, so
+    the check can tell that its settings are unknown."""
     found = []
     for p in [p for p in args.dataset.split(",") if p]:
         f = os.path.join(p, "meta", "simulation.json")
+        sim = {}
         if os.path.isfile(f):
             with open(f) as fh:
-                found.append((os.path.basename(p), json.load(fh)))
-    if not found:
+                sim = json.load(fh)
+        else:
+            log(f"no meta/simulation.json in {p}: its sim settings are unknown")
+        found.append((os.path.basename(p), sim))
+    if not any(sim for _n, sim in found):
         log("no meta/simulation.json in the training datasets: checkpoint has no simulation.json")
         return
     first = found[0][1]
@@ -339,14 +344,10 @@ def export(args, step, final):
     for sub in ("processor", "experiment_cfg"):
         if os.path.isdir(os.path.join(run_dir, sub)):
             shutil.copytree(os.path.join(run_dir, sub), os.path.join(tmp, sub))
-    prov = {}
-    pj = os.path.join(os.path.dirname(os.path.abspath(args.base_model)), "PROVENANCE.json")
-    if os.path.isfile(pj):
-        prov = json.loads(Path(pj).read_text(encoding="utf-8"))
     with open(os.path.join(tmp, "BASE_WEIGHTS.json"), "w", encoding="utf-8") as fh:
         json.dump(dict(repo=args.base_model_id, revision=args.base_revision, delta="action_head.safetensors", step=step,
                        final=final,
-                       embodiment_tag=EMBODIMENT_TAG, base_sha256=prov.get("sha256"),
+                       embodiment_tag=EMBODIMENT_TAG,
                        n_tensors=len(ah), n_params=int(n_ah),
                        backbone_delta="backbone_delta.safetensors" if bb_names else None,
                        backbone_delta_tensors=len(bb_names), backbone_delta_params=int(n_bb),
@@ -406,21 +407,13 @@ def write_summary(args, status, steps, error=None):
         hf_hub_offline=os.environ.get("HF_HUB_OFFLINE"), error=error, metrics=STATE.get("metrics"),
     )
     p = os.path.join(args.output_dir, "train_summary.json")
-    old = {}
-    if os.path.isfile(p):
-        try:
-            old = json.loads(Path(p).read_text(encoding="utf-8"))
-        except ValueError:
-            pass  # a corrupt earlier summary is replaced; only its smoke_eval entry would be carried over
-    if old.get("smoke_eval"):
-        summ["smoke_eval"] = old["smoke_eval"]
     Path(p + ".tmp").write_text(json.dumps(summ, indent=1), encoding="utf-8")
     os.replace(p + ".tmp", p)
 
 
 # ------------------------------------------------------------------ metrics --
 
-def publish_metrics(args, steps):
+def publish_metrics(steps):
     """Final training metrics into STATE["metrics"] (train_summary.json) and the log. The full curve is in
     train_log.jsonl."""
     last = STATE["log"][-1] if STATE["log"] else {}
@@ -502,24 +495,14 @@ def build_config(args):
 
 
 def check_base(args):
-    """The base dir must be a GR00T N1.7 checkpoint; a PROVENANCE.json next to it must name the same revision."""
+    """The base dir must be a GR00T N1.7 checkpoint."""
     cfg = os.path.join(args.base_model, "config.json")
     if not os.path.isfile(cfg):
         raise SystemExit(f"ERROR: {args.base_model} has no config.json (expected a GR00T N1.7 checkpoint dir)")
     model_type = json.loads(Path(cfg).read_text(encoding="utf-8")).get("model_type")
     if model_type != "Gr00tN1d7":
         raise SystemExit(f"ERROR: {args.base_model} is model_type {model_type!r}, expected Gr00tN1d7")
-    pj = os.path.join(os.path.dirname(os.path.abspath(args.base_model)), "PROVENANCE.json")
-    if os.path.isfile(pj):
-        prov = json.loads(Path(pj).read_text(encoding="utf-8"))
-        rev, want = str(prov.get("revision") or ""), str(args.base_revision or "")
-        if rev and want and not (rev.startswith(want) or want.startswith(rev)):
-            raise SystemExit(f"ERROR: ModelRevision {want} does not match {pj} revision {rev}")
-        if prov.get("repo") and args.base_model_id and prov["repo"] != args.base_model_id:
-            raise SystemExit(f"ERROR: ModelId {args.base_model_id} does not match {pj} repo {prov['repo']}")
-        log(f"base weights: {prov.get('repo')}@{rev[:7]} (PROVENANCE.json)")
-    else:
-        log(f"base weights: {args.base_model_id}@{args.base_revision} (no PROVENANCE.json next to {args.base_model})")
+    log(f"base weights: {args.base_model_id}@{args.base_revision}")
 
 
 def main():
@@ -560,7 +543,7 @@ def main():
         if STATE["model"] is not None and status == "succeeded":
             export(args, args.max_steps, final=True)
             steps = args.max_steps
-        publish_metrics(args, steps)
+        publish_metrics(steps)
         write_summary(args, status, steps, err)
         log(f"train_summary.json: {status}, {steps} steps")
     return 0

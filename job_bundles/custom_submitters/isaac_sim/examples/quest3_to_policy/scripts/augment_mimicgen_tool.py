@@ -18,12 +18,10 @@ import os
 import shutil
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import read_json  # noqa: E402
+
 PROFILES = ("slow", "blend", "twostage")
-
-
-def read_json(path):
-    with open(path) as f:
-        return json.load(f)
 
 
 def write_json(path, obj):

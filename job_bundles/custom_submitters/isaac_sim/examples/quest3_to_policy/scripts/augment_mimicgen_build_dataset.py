@@ -32,19 +32,8 @@ import sys
 import numpy as np
 from pathlib import Path
 
-GROUPS = [
-    ("left_arm", ["left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
-                  "left_elbow_pitch_joint", "left_wrist_yaw_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint"]),
-    ("right_arm", ["right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint",
-                   "right_elbow_pitch_joint", "right_wrist_yaw_joint", "right_wrist_roll_joint",
-                   "right_wrist_pitch_joint"]),
-    ("left_hand", ["L_index_proximal_joint", "L_middle_proximal_joint", "L_ring_proximal_joint",
-                   "L_pinky_proximal_joint", "L_thumb_proximal_yaw_joint", "L_thumb_proximal_pitch_joint"]),
-    ("right_hand", ["R_index_proximal_joint", "R_middle_proximal_joint", "R_ring_proximal_joint",
-                    "R_pinky_proximal_joint", "R_thumb_proximal_yaw_joint", "R_thumb_proximal_pitch_joint"]),
-    ("waist", ["waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"]),
-]
-NAMES = [n for _, g in GROUPS for n in g]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import GROUPS, NAMES, read_json  # noqa: E402
 
 
 def modality():
@@ -62,11 +51,6 @@ def load_npz(path, **kw):
     hundreds of them runs out of descriptors (Errno 24)."""
     with np.load(path, **kw) as z:
         return {k: z[k] for k in z.files}
-
-
-def read_json(path):
-    with open(path) as f:
-        return json.load(f)
 
 
 def decode(mp4):
@@ -189,7 +173,7 @@ def main():
                        rows=rows), fh, indent=1)
     print(f"[dataset] {len(seated)}/{len(clips)} clips seated; lost {lost}")
     if lost:
-        print(f"[dataset] ERROR: no verify.json for {lost}: their Replay task did not deliver", file=sys.stderr)
+        print(f"[dataset] ERROR: no verify.json for {lost}: their Validate in Simulation task did not finish", file=sys.stderr)
         return 3
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -261,7 +245,7 @@ def main():
         idx = [names.index(n) for n in NAMES]
         mp4 = os.path.join(rdir, f"ego_{s}.mp4")
         if not os.path.isfile(mp4):
-            print(f"[dataset] WARNING: {c} seated but has no ego_{s}.mp4 (RecordVideo=false or no encoder); "
+            print(f"[dataset] WARNING: {c} seated but has no ego_{s}.mp4 (no video encoder); "
                   "left out", file=sys.stderr)
             continue
         frames = decode(mp4)

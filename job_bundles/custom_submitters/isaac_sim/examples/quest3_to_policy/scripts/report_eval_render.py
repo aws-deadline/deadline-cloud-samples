@@ -163,6 +163,8 @@ def render(summary, rows, shards_doc, ds, title, out_dir, results):
         warnings.append("The eval's sim settings differ from the training dataset's (see Sim settings).")
     if "no_reference" in parity_states:
         warnings.append("No training meta/simulation.json reached the eval: render and physics parity is unchecked.")
+    if "unknown" in parity_states:
+        warnings.append("The training data doesn't record every sim setting: parity is only partly checked (see Sim settings).")
     if not rows:
         warnings.append("No eval_results/ next to the summary: per-episode tables and videos are omitted.")
     for w in warnings:

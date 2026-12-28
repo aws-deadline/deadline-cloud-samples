@@ -165,7 +165,7 @@ def compute_verify(log, geom, table_top_z, stride=1):
     # per-finger contact fraction while the cube should be held: a finger is "in contact" when any hull vertex
     # of its links is within FINGER_CONTACT_M of the cube box
     finger_frac = {}
-    idx_h = np.flatnonzero(log["expect_held"].astype(bool))
+    idx_h = np.flatnonzero(held)
     for finger, links in FINGERS.items():
         js = [names.index(l) for l in links if l in names and l in geom["links"]]
         if not js or not len(idx_h):

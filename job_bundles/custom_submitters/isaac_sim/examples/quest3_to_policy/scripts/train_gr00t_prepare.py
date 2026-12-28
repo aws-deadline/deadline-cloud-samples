@@ -42,18 +42,9 @@ import time
 import numpy as np
 from pathlib import Path
 
-GR1_GROUPS = [("left_arm", 7), ("right_arm", 7), ("left_hand", 6), ("right_hand", 6), ("waist", 3)]
-GR1_NAMES = [
-    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_pitch_joint",
-    "left_wrist_yaw_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
-    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_pitch_joint",
-    "right_wrist_yaw_joint", "right_wrist_roll_joint", "right_wrist_pitch_joint",
-    "L_index_proximal_joint", "L_middle_proximal_joint", "L_ring_proximal_joint", "L_pinky_proximal_joint",
-    "L_thumb_proximal_yaw_joint", "L_thumb_proximal_pitch_joint",
-    "R_index_proximal_joint", "R_middle_proximal_joint", "R_ring_proximal_joint", "R_pinky_proximal_joint",
-    "R_thumb_proximal_yaw_joint", "R_thumb_proximal_pitch_joint",
-    "waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint",
-]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import GROUPS, NAMES  # noqa: E402
+
 VIDEO_KEY_GR00T = "ego_view_bg_crop_pad_res256_freq20"
 FPS = 20
 SIZE = 256
@@ -89,7 +80,7 @@ def find_root(d):
 
 def expected_modality():
     out, i = {}, 0
-    for g, n in GR1_GROUPS:
+    for g, n in ((g, len(joints)) for g, joints in GROUPS):
         out[g] = {"start": i, "end": i + n}
         i += n
     return out
@@ -116,7 +107,7 @@ def validate(root):
     for k in ("observation.state", "action"):
         need(k in feats and list(feats[k]["shape"]) == [29] and feats[k]["dtype"] == "float32",
              f"{k} float32 (29,)")
-        need(list(feats[k].get("names") or []) == GR1_NAMES, f"{k} joint names in the GR1 order")
+        need(list(feats[k].get("names") or []) == NAMES, f"{k} joint names in the GR1 order")
     mod = json.loads(Path(os.path.join(root, "meta", "modality.json")).read_text(encoding="utf-8"))
     exp = expected_modality()
     for part in ("state", "action"):
@@ -141,14 +132,6 @@ def validate(root):
              f"episode {r['episode_index']} row count == length")
         need((rows["frame_index"].to_numpy() == np.arange(len(rows))).all(), f"episode {r['episode_index']} frames 0..n-1")
     return info, vkey, ep, data, tasks, S, A, checks
-
-
-def decode_all(mp4):
-    import av
-
-    with av.open(mp4) as c:
-        st = c.streams.video[0]
-        return [f.to_ndarray(format="rgb24") for f in c.decode(st)]
 
 
 def encode(frames, path, fps=FPS):
@@ -207,7 +190,6 @@ def convert(root, out, info, vkey, ep, data, tasks, trim=0, still_keep=-1, still
     # videos: decode every source file once, slice by the episode's dataset row range (frame-exact)
     reader = _StreamReader(root)
     lengths = {}
-    cuts = {}
     next_index = [0]
     previews = []
     v_ok = []
@@ -230,7 +212,6 @@ def convert(root, out, info, vkey, ep, data, tasks, trim=0, still_keep=-1, still
             moving = np.nonzero(dmax > still_eps)[0]
             lead = int(moving[0]) if len(moving) else 0
             cut = max(0, min(lead - still_keep, n - 16))
-            cuts[e] = cut
         if trim or still_keep >= 0:
             if n - cut < 16:
                 raise Invalid(f"episode {e}: {n} frames, too short to trim {cut}")
@@ -343,8 +324,6 @@ def main():
     ap.add_argument("--out", required=True, help="Output dir for the v2.1 dataset (replaced).")
     ap.add_argument("--report", required=True)
     ap.add_argument("--no-stats", action="store_true")
-    ap.add_argument("--episodes", default="",
-                    help="Comma list of source episode indices to keep (overfit checks); renumbered 0..n-1 in order.")
     ap.add_argument("--trim-still-keep", type=int, default=-1,
                     help="Adaptive trim: keep this many of each episode's leading still frames (action within 0.002 rad "
                          "of frame 0); overrides --trim-start. -1 = off.")
@@ -352,29 +331,12 @@ def main():
                     help="Drop the first N frames of every episode (the still start pose).")
     a = ap.parse_args()
     t0 = time.time()
-    rep = dict(embodiment_tag=EMBODIMENT_TAG, video_key=VIDEO_KEY_GR00T, groups=dict(GR1_GROUPS), status="failed")
+    rep = dict(embodiment_tag=EMBODIMENT_TAG, video_key=VIDEO_KEY_GR00T, groups={g: len(joints) for g, joints in GROUPS}, status="failed")
     try:
         root = find_root(os.path.abspath(a.dataset_dir))
         rep["source"] = root
         info, vkey, ep, data, tasks, S, A, checks = validate(root)
         rep["checks"] = checks
-        if a.episodes:
-            keep = [int(x) for x in a.episodes.split(",") if x.strip()]
-            if not a.trim_start and a.trim_still_keep < 0:
-                raise Invalid("--episodes needs --trim-start > 0 (it rebuilds the global index column)")
-            ep = ep[ep["episode_index"].isin(keep)].copy()
-            ep["_order"] = ep["episode_index"].map({e: i for i, e in enumerate(keep)})
-            ep = ep.sort_values("_order").drop(columns="_order")
-            remap = {e: i for i, e in enumerate(keep)}
-            data = data[data["episode_index"].isin(keep)].copy()
-            data["episode_index"] = data["episode_index"].map(remap).astype(data["episode_index"].dtype)
-            data["_src_ep"] = 0   # placeholder dropped below; keeps dtype handling simple
-            data = data.drop(columns="_src_ep")
-            ep["source_episode_index"] = ep["episode_index"]
-            ep["episode_index"] = ep["episode_index"].map(remap)
-            S = np.stack(data["observation.state"].to_numpy()); A = np.stack(data["action"].to_numpy())
-            rep["kept_source_episodes"] = keep
-            log(f"kept {len(keep)} episodes {keep} -> 0..{len(keep) - 1}: {len(data)} frames")
         rep.update(episodes=int(len(ep)), frames=int(len(data)), episode_lengths=[int(x) for x in ep["length"]],
                    tasks=[t for _, t in task_table(tasks)],
                    source_video_codec=info["features"][vkey].get("info", {}).get("video.codec"))

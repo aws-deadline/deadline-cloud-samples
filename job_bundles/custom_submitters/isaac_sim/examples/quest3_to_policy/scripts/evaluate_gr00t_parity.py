@@ -9,9 +9,10 @@ differ from the dataset's. Runs before Kit starts, stdlib only.
   evaluate_gr00t_parity.py --checkpoint DIR [--reference FILE] --aa DLAA --policy refuse|warn|off --out FILE
 
 Reference, first found: --reference; <checkpoint>/simulation.json; <checkpoint>/meta/simulation.json;
-<checkpoint>/*/meta/simulation.json. None found is a warning, never a refusal.
+<checkpoint>/*/meta/simulation.json. None found is a warning, never a refusal, and so is a reference that lacks some
+of the settings. A checkpoint trained on several datasets lists each one's settings, and all of them must match.
 
-Exit codes: 0 match, warn, off or no reference; 3 mismatch under --policy refuse.
+Exit codes: 0 match, unknown, warn, off or no reference; 3 mismatch under --policy refuse.
 """
 
 from __future__ import annotations
@@ -22,20 +23,10 @@ import json
 import os
 import sys
 
-#: The scene constants replay_gr1t2.py writes into simulation.json and the eval reuses unchanged.
-EVAL_FRICTION = "robot 1.0/0.9, cube 0.9/0.8, table 0.6/0.5"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gr1_common import DEFAULT_BASE_FRICTION, DEFAULT_MIMIC, FRICTION, base_friction_desc  # noqa: E402
+
 EVAL_ENGINE = "isaaclab"
-#: The eval's fixed physics: the replay's default cube-base material and rigid finger mimic joints.
-EVAL_BASE_FRICTION = "0.3,0.3,min"
-EVAL_MIMIC = "hard"
-
-
-def base_friction_desc(spec):
-    """Same text as replay_gr1t2.base_friction_desc() for a --base-friction value."""
-    if spec in ("", "usd"):
-        return "asset PLA 0.6/0.5 (average)"
-    sf, df, mode = spec.split(",")
-    return f"{float(sf)}/{float(df)} combine {mode} (cube-base contact)"
 
 
 def find_reference(reference, checkpoint):
@@ -54,9 +45,9 @@ def eval_settings(aa):
     return {
         "engine": EVAL_ENGINE,
         "antialiasing": aa,
-        "base_friction": base_friction_desc(EVAL_BASE_FRICTION),
-        "mimic": EVAL_MIMIC,
-        "friction": EVAL_FRICTION,
+        "base_friction": base_friction_desc(DEFAULT_BASE_FRICTION),
+        "mimic": DEFAULT_MIMIC,
+        "friction": FRICTION,
     }
 
 
@@ -77,18 +68,21 @@ def dataset_settings(sim):
 HARD_KEYS = ("engine", "antialiasing", "base_friction", "mimic", "friction")
 
 
-def compare(ev, ds):
+def compare(ev, datasets):
+    """One row per setting. It matches only when every training dataset records the eval's value."""
     rows, mismatched = [], []
     for key in HARD_KEYS:
-        want, got = ds.get(key), ev.get(key)
-        if want in (None, ""):
-            state = "unknown"
-        elif str(want) == str(got):
-            state = "match"
-        else:
+        got = ev[key]
+        wants = [ds[key] for ds in datasets]
+        known = list(dict.fromkeys(str(w) for w in wants if w))
+        if any(w != got for w in known):
             state = "mismatch"
             mismatched.append(key)
-        rows.append({"key": key, "dataset": want, "eval": got, "state": state})
+        elif known and all(wants):
+            state = "match"
+        else:
+            state = "unknown"
+        rows.append({"key": key, "dataset": " | ".join(known) or None, "eval": got, "state": state})
     return rows, mismatched
 
 
@@ -117,11 +111,17 @@ def main(argv=None):
         else:
             with open(ref, encoding="utf-8") as fh:
                 sim = json.load(fh)
-            rows, mismatched = compare(ev, dataset_settings(sim))
-            result.update(reference=ref, rows=rows, mismatched=mismatched, status="mismatch" if mismatched else "match")
+            # train_gr00t_train.py lists the datasets when their files differ
+            sims = [d["simulation"] for d in sim["datasets"]] if sim.get("multiple") else [sim]
+            rows, mismatched = compare(ev, [dataset_settings(s) for s in sims])
+            unknown = [r["key"] for r in rows if r["state"] == "unknown"]
+            result.update(reference=ref, rows=rows, mismatched=mismatched,
+                          status="mismatch" if mismatched else "unknown" if unknown else "match")
             for r in rows:
                 print(f"[parity] {r['state']:9s} {r['key']:14s} dataset={r['dataset']!r} eval={r['eval']!r}",
                       flush=True)
+            if unknown:
+                print(f"[parity] WARNING: {ref} does not record: {', '.join(unknown)}", flush=True)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as fh:
         json.dump(result, fh, indent=1, sort_keys=True)

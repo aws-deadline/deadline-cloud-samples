@@ -20,7 +20,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# bash 3.2 compatible (macOS dry runs): one variable per option, A_<name with - as _>.
+# One variable per option, A_<name with - as _>.
 REQUIRED="shard scenario seed out checkpoint weights backbone code scene instruction-file poses sim-ref diag
   mode parity aa episodes max-steps action-steps ensemble-decay video-episodes pos-noise yaw-noise base-seed limit"
 while [ "$#" -gt 0 ]; do

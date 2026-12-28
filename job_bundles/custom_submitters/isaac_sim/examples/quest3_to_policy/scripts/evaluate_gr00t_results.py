@@ -6,9 +6,9 @@
       Logs the shard's seat rate, lift and closest approach.
 
   evaluate_gr00t_results.py summarize --output-dir OUT --scenario-shards N --seeds M
-      [--scenario-set NAME] [--checkpoint DIR] [--setting K=V ...]
+      [--scenario-set NAME] [--setting K=V ...]
       policy.checkpoint is labeled from eval/shard_NN_checkpoint.json (each Evaluate task's copy of the
-      checkpoint's checkpoint.json), else --checkpoint.
+      checkpoint's checkpoint.json).
       Reads OUT/eval/shard_NN.json for every (scenario shard, policy seed) pair and writes
         OUT/eval_summary.json            the eval summary schema (pai_artifacts.make_eval_summary: Wilson 95% CI)
         OUT/eval_results/eval_episodes.csv   one row per episode
@@ -115,21 +115,17 @@ def _copy(src, dst):
     return dst
 
 
-def _checkpoint_label(path, manifest=""):
-    """`<job>:checkpoint (<base> fine-tune)` from a checkpoint.json (or a copy of one), else the dir name."""
-    if not path and not manifest:
+def _checkpoint_label(manifest):
+    """`<job>:checkpoint (<base> fine-tune)` from a copy of the checkpoint's checkpoint.json, or "" without one."""
+    if not manifest:
         return ""
-    manifest = manifest or os.path.join(path, pai_artifacts.CHECKPOINT_MANIFEST)
     try:
         with open(manifest, encoding="utf-8") as fh:
             m = json.load(fh)
-        job = m.get("created_by_job") or ""
-        base = m.get("base_model_id") or ""
-        name = os.path.basename(os.path.normpath(path)) if path else "checkpoint"
-        return ("%s:checkpoint" % job if job else name) + \
-            (" (%s fine-tune)" % base if base else "")
     except (OSError, ValueError):
-        return os.path.basename(os.path.normpath(path)) if path else ""
+        return ""
+    job, base = m.get("created_by_job"), m.get("base_model_id")
+    return ("%s:checkpoint" % job if job else "checkpoint") + (" (%s fine-tune)" % base if base else "")
 
 
 def summarize(a):
@@ -245,7 +241,7 @@ def summarize(a):
         settings[k] = v
     summary = pai_artifacts.make_eval_summary(
         s["Episodes"], s["Seated"], seeds=sorted({sh["seed"] for sh in shards}), by_outcome=by_outcome,
-        checkpoint=_checkpoint_label(a.checkpoint, _first_manifest(eval_dir, shards)), settings=settings, scenario_set=a.scenario_set,
+        checkpoint=_checkpoint_label(_first_manifest(eval_dir, shards)), settings=settings, scenario_set=a.scenario_set,
     )
     path = os.path.join(out, pai_artifacts.EVAL_SUMMARY)
     with open(path + ".tmp", "w", encoding="utf-8") as fh:
@@ -288,7 +284,6 @@ def main(argv=None):
     p.add_argument("--scenario-shards", type=int, required=True)
     p.add_argument("--seeds", type=int, required=True)
     p.add_argument("--scenario-set", default="")
-    p.add_argument("--checkpoint", default="")
     p.add_argument("--setting", action="append")
     a = ap.parse_args(argv)
     if a.cmd == "shard-metrics":

@@ -12,7 +12,7 @@ OUT/annotations/hands/<clip>/{right,left}.npz            joints_world (n,25,3), 
                                                          confidence (n,), present (n,); NaN / 0 / False
                                                          where untracked (or the head is)
 OUT/annotations/hands/<clip>/annotator.json
-OUT/annotations/camera/<clip>/{camera.npz, camera.json}  T_world_camera (n,4,4), valid (n,), measured (n,)
+OUT/annotations/camera/<clip>/{camera.npz, camera.json}  T_world_camera (n,4,4), valid (n,)
 OUT/annotations/quest/<clip>/{timeline.npz, timeline.json}
                                                          t (n,), T_world_head (n,4,4), head_valid (n,),
                                                          T_world_xr; frame count, clock, video, world frame
@@ -143,10 +143,9 @@ def main(argv=None):
         json.dump({"source": header.get("source"), "device": header.get("device"), "joint_set": js,
                    "reference_space": header.get("reference_space"), "recorder": header.get("recorder")}, fh, indent=1)
 
-    np.savez_compressed(os.path.join(cam_root, "camera.npz"), T_world_camera=T_world_cam, valid=head_v,
-                        measured=head_v)
+    np.savez_compressed(os.path.join(cam_root, "camera.npz"), T_world_camera=T_world_cam, valid=head_v)
     with open(os.path.join(cam_root, "camera.json"), "w", encoding="utf-8") as fh:
-        json.dump({"method": "quest head tracking", "source": cam_src, "sheet": None, "median_reproj_px": None,
+        json.dump({"method": "quest head tracking", "source": cam_src,
                    "valid_fraction": round(float(head_v.mean()), 4), "world_frame": world_info}, fh, indent=1)
 
     np.savez_compressed(os.path.join(tl_root, "timeline.npz"), t=t, T_world_head=T_world_head, head_valid=head_v,
