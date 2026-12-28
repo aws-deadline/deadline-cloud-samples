@@ -105,7 +105,20 @@ test job checksums them.
 * **Revoking access.** When you remove the fleet role's permissions, S3 Files rejects existing
   connections at their next reauthentication, within 5 minutes.
 * **Cost.** S3 Files Endpoints have no additional charge. You pay for S3 Files storage and access,
-  S3 storage and requests (the bucket keeps versions), and the fleet's compute.
+  S3 storage and requests, and the fleet's compute.
+* **Object versions.** S3 Files requires bucket versioning, so overwritten and deleted files stay in
+  the bucket, and you pay to store them. The template doesn't expire them. To limit the cost, add a
+  lifecycle rule to `DataBucket`. This one permanently deletes versions 7 days after they're replaced
+  or deleted:
+
+  ```yaml
+  LifecycleConfiguration:
+    Rules:
+      - Id: ExpireNoncurrentVersions
+        Status: Enabled
+        NoncurrentVersionExpiration:
+          NoncurrentDays: 7
+  ```
 
 ## Cleanup
 
