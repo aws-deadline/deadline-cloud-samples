@@ -17,14 +17,14 @@
     "destroy": "cdk destroy"
   },
   "devDependencies": {
-    "@swc/core": "^1.16.30",
+    "@swc/core": "^1.16.32",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
-    "aws-cdk": "^2.1150.0",
+    "aws-cdk": "^2.1151.0",
     "jest": "^30.5.2",
     "tsx": "^4.23.16",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "yaml": "^2.9.1"
   },
   "dependencies": {
