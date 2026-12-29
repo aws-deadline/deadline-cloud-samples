@@ -39,6 +39,12 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+# ONE GPU (config.training.num_gpus = 1): on a multi-GPU worker the HF Trainer would otherwise see every
+# device and wrap the model in DataParallel, which crashes with StopIteration when the per-step batch is
+# smaller than the device count. Must run before anything initializes CUDA; an existing single-device pin
+# (e.g. "3") is kept, a multi-device list is cut to its first device.
+os.environ["CUDA_VISIBLE_DEVICES"] = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or "0"
+
 EMBODIMENT_TAG = "ROBOCASA_GR1_TABLETOP"
 DEFAULT_MODEL_ID = "nvidia/GR00T-N1.7-3B"
 DEFAULT_REVISION = "2fc962b973bccdd5d8ce4f67cc63b264d6886495"

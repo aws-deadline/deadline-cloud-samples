@@ -47,7 +47,13 @@ pai_runtime_init() {
     # same worker reuse the environments and downloads. One directory per user, private to it.
     PAI_ROOT="/var/tmp/deadline-physical-ai-$(id -u)"
     if ! { mkdir -p "$PAI_ROOT" && chmod 700 "$PAI_ROOT"; } 2>/dev/null || [ ! -O "$PAI_ROOT" ]; then
-      PAI_ROOT="${TMPDIR:-/tmp}/deadline-physical-ai"
+      # Same ownership gate as /var/tmp: a pre-owned directory here would let another local
+      # user plant activate.sh or .pyc files the job executes.
+      PAI_ROOT="${TMPDIR:-/tmp}/deadline-physical-ai-$(id -u)"
+      if ! { mkdir -p "$PAI_ROOT" && chmod 700 "$PAI_ROOT"; } 2>/dev/null || [ ! -O "$PAI_ROOT" ]; then
+        echo "ERROR: no private cache directory: /var/tmp and ${TMPDIR:-/tmp} both failed the ownership check" >&2
+        return 70
+      fi
     fi
     pai_log "no persistent volume: caches in $PAI_ROOT (kept for this worker's lifetime)"
   fi

@@ -1,4 +1,6 @@
-opencv-python-headless>=4.8,<4.11
-scipy>=1.14
-pyarrow>=15,<24
-pandas<3
+# Exact pins: runtime_setup.py installs from PyPI without hash checking, and the cached venv's
+# key hashes this file, so a floating spec could drift between workers without changing the key.
+opencv-python-headless==4.10.0.84
+scipy==1.18.1
+pyarrow==23.0.1
+pandas==2.3.3
