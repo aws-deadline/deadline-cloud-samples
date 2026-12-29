@@ -78,6 +78,10 @@ def main():
                             wrist_deg=round(vm.rot_angle_deg(Tn[:3, :3].T @ Ta[:3, :3]), 1)))
         ok = bool(r.get("seated") and r.get("seated_stays") and shove_mm <= a.max_pregrasp_cube_mm
                   and "q_label" in L)
+        if ok and not os.path.isfile(os.path.join(rdir, f"ego_{a.small_size}.mp4")):
+            print(f"[dart-dataset] WARNING: {e} seated but has no ego_{a.small_size}.mp4 (no video encoder); "
+                  "left out", file=sys.stderr)
+            ok = False
         sf = r.get("seat_final") or {}
         row = dict(entry=e, source_entry=dm.get("source_entry"), seated=bool(r.get("seated")),
                    seated_stays=bool(r.get("seated_stays")), pos_mm=sf.get("pos_mm"), rot_deg=sf.get("rot_deg"),

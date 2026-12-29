@@ -8,20 +8,22 @@
 dex-retargeting==0.5.0
 # Datasets: LeRobot at a pinned commit, with the dependencies the package doesn't provide.
 --no-deps lerobot @ https://github.com/huggingface/lerobot/archive/e670ac5daf9b76cf5c18f632b89a8ff85c727ca6.tar.gz
-datasets>=4.0.0,<4.2.0
-diffusers>=0.27.2,<0.36.0
-accelerate>=1.10.0,<2.0.0
-av>=15.0.0,<16.0.0
+# Exact pins: runtime_setup.py installs from PyPI without hash checking, and the cached venv's
+# key hashes this file, so a floating spec could drift between workers without changing the key.
+datasets==4.1.1
+diffusers==0.35.2
+accelerate==1.16.0
+av==15.1.0
 # LeRobot decodes video with torchcodec; without it, it falls back to torchvision.io.VideoReader, which torchvision
 # 0.26 removed. torchcodec 0.11 is the release for torch 2.11 (FFmpeg 4-8; the queue environment pins conda's ffmpeg
 # to 7). The CPU build: the PyPI wheel links CUDA 13 NPP (libnppicc.so.13), which the package doesn't ship, and
 # LeRobot only decodes on the CPU here.
 torchcodec @ https://download.pytorch.org/whl/cpu/torchcodec-0.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=fa759203e1f88aeba7d31493bf5c2969eb97d551a0ab38a18d20155e60f9db16
-jsonlines>=4.0.0,<5.0.0
+jsonlines==4.0.0
 draccus==0.10.0
-deepdiff>=7.0.1,<9.0.0
-pyzmq
+deepdiff==8.6.2
+pyzmq==27.3.0
 pyarrow==23.0.1
-pandas<3
+pandas==2.3.3
 # Replays: mp4_writer.py pipes frames to an ffmpeg binary.
 --tarball https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-07-31-14-10/ffmpeg-n7.1.5-12-g1fdbca85aa-linux64-lgpl-shared-7.1.tar.xz f5f0ad52c6ee28a222eb10838c231469a10ad325f84063d3bc0aadf08164b3ec
