@@ -34,7 +34,7 @@ interface controls a GUI should use.
 The [Deadline Cloud CLI command `deadline bundle gui-submit`](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/from-a-terminal.html#with-a-submission-window)
 uses this metadata to generate its UI. Please note that if the USD file refers to any external asset files such as textures, models, or materials
 these files must be made available to the job. When using a service-managed fleets you must use job attachments. 
-When using a customer-managed fleet you may use job attachments or alternatively use [storage profiles](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-shared.html) to use shared storage.
+When using a customer-managed fleet you may use job attachments or alternatively use [storage profiles](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-profile.html) to use shared storage.
 
 ### Automatic Dependency Discovery (Submission Hook)
 

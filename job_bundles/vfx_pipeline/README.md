@@ -64,27 +64,27 @@ docs.
   AWS's cloud file storage. Files live in a named container called a bucket.
 - [AWS Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html):
   a managed store for secrets like API keys, used here to hold the Flow credential.
-- [Farm](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/manage-farms.html):
+- [Farm](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/farms.html):
   a render environment holding your queues and fleets.
-- [Queue](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/manage-queues.html):
+- [Queue](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/queues.html):
   accepts submitted jobs and hands them to a fleet to run.
 - [Fleet](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/manage-fleets.html):
   the pool of workers. A service-managed fleet is machines AWS starts and
   stops for you as work arrives and drains.
-- [Job bundle](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/create-job-bundle.html):
+- [Job bundle](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/build-job-bundle.html):
   a folder describing a job's parameters, steps, and the files it needs.
   Written in [Open Job Description](https://github.com/OpenJobDescription/openjd-specifications/wiki) (OpenJD).
 - Step, task, and step graph: a step is one stage of a job (render, encode,
   publish). A step can fan out into many tasks (one render task per frame) run
   across the fleet. Steps chained by dependencies form the job's step graph.
-- [preSubmission hook](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/provide-user-defined-parameters.html):
+- [preSubmission hook](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/submission-hooks.html):
   a script in the bundle that the Deadline Cloud CLI runs on the artist's
   workstation at submit time (before the job reaches the farm), used here to fill
   the job's parameters from environment variables.
 - [Queue environment](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/create-queue-environment.html):
   setup that runs on the worker before a job's steps, used here to install the
   DCC and plugins.
-- [Job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/job-attachments.html):
+- [Job attachments](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/storage-job-attachments.html):
   the mechanism that moves a job's input and output files between the studio and
   the worker through S3.
 - [Conda channel and recipe](#getting-software-onto-the-worker):
@@ -478,9 +478,9 @@ renderers (Maya, Nuke, Houdini, V-Ray, Arnold) check out floating licenses,
 and a cloud worker has to reach a license server to get one. Deadline Cloud can
 serve usage-based licensing for supported products, or route to your own license
 endpoint. Start with the usage-based licensing overview
-([manage-license-usage.html](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/manage-license-usage.html)),
+([Using software licenses](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/license.html)),
 then bring your own licenses / license endpoints
-([byol.html](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/byol.html)).
+([Connect service-managed fleets to a custom license server](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/smf-byol.html)).
 The license configuration is fleet/queue setup and is independent of everything
 in this bundle.
 
