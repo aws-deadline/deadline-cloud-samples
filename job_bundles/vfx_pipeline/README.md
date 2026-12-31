@@ -1,8 +1,8 @@
 # A sample VFX pipeline on AWS Deadline Cloud
 
 A working shot-render-and-publish pipeline for a studio moving renders to a
-cloud farm. Every section starts from a piece of pipeline you already run and
-shows the Deadline Cloud mechanism it becomes.
+cloud farm. The sections start from pieces of pipeline you already run and
+show the equivalent Deadline Cloud mechanisms.
 
 This sample targets a studio that:
 - manages its own software and plugins
@@ -17,27 +17,27 @@ Almost everything here is a placeholder you would swap for your own tooling:
 - Blender as the render DCC, swappable for Maya, Nuke, Houdini, or anything
   else.
 - `moonrise_scatter`, a Blender plugin (here a trivial Python add-on),
-  standing in for your third-party or in-house plugins.
+  in place of your third-party or in-house plugins.
 - `studio_pipe`, an environment manager that resolves a shot's context and
-  sets up paths and environment variables (here a small Python script), standing
-  in for ftrack, Kitsu, or your custom tools.
-- `studio/`, a directory of config, assets, and renders, standing in for
+  sets up paths and environment variables (here a small Python script), in
+  place of ftrack, Kitsu, or your custom tools.
+- `studio/`, a directory of config, assets, and renders, in place of
   your shared network drive.
 - The "shots" themselves are model-review turntables (the render script spins
-  the subject a full rotation across the frame range), standing in for your
-  shot animation. A turntable keeps the sample assets small.
+  the subject a full rotation across the frame range), in place of your
+  shot animation. A turntable needs only small sample assets.
 
 Unlike the other samples in this repository, there is no first-party submitter.
 The sample is for studios that already have render jobs defined and drive
 submission to Deadline Cloud from their own launcher.
 
-The DCC and plugins reach the farm as Conda packages, built from the recipes in
+The DCC and plugins are delivered to workers as Conda packages, built from the recipes in
 [`conda_recipes/`](conda_recipes/) and installed at run time by a Conda queue
 environment. Conda is one implementation of a general pattern;
 [Getting software onto the worker](#getting-software-onto-the-worker) describes
 the pattern and where a different tool would slot in.
 
-![Architecture diagram. On-prem, a studio holds an artist workstation running studio-pipe, shared storage, and an auto-downloader. In AWS, an S3 bucket holds job attachments and the studio's Conda channel, and a Deadline Cloud farm holds a queue and a fleet. The numbered flow in the diagram is listed below.](../../.images/vfx_pipeline_architecture.png)
+![Architecture diagram. On-prem, a studio has an artist workstation running studio-pipe, shared storage, and an auto-downloader. In AWS, an S3 bucket holds job attachments and the studio's Conda channel, and a Deadline Cloud farm holds a queue and a fleet. The numbered flow in the diagram is listed below.](../../.images/vfx_pipeline_architecture.png)
 
 The numbered flow in the diagram:
 
@@ -75,11 +75,11 @@ docs.
   a folder describing a job's parameters, steps, and the files it needs.
   Written in [Open Job Description](https://github.com/OpenJobDescription/openjd-specifications/wiki) (OpenJD).
 - Step, task, and step graph: a step is one stage of a job (render, encode,
-  publish). A step can fan out into many tasks (one render task per frame) run
+  publish). A step can be split into many tasks (one render task per frame) run
   across the fleet. Steps chained by dependencies form the job's step graph.
 - [preSubmission hook](https://docs.aws.amazon.com/deadline-cloud/latest/developerguide/submission-hooks.html):
   a script in the bundle that the Deadline Cloud CLI runs on the artist's
-  workstation at submit time (before the job reaches the farm), used here to fill
+  workstation at submit time (before the job is created on the farm), used here to fill
   the job's parameters from environment variables.
 - [Queue environment](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/create-queue-environment.html):
   setup that runs on the worker before a job's steps, used here to install the
@@ -91,7 +91,7 @@ docs.
   a channel is a location holding software packages and an index. A recipe is the
   build definition that turns your software into one of those packages.
 
-## How your pipeline maps to Deadline Cloud
+## Pipeline concepts and Deadline Cloud equivalents
 
 If you run a pipeline today, you already have most of these pieces under
 different names. Here is the translation; the rest of this README is the long
@@ -103,7 +103,7 @@ form of each row.
 | Always-on render nodes with software pre-installed | Service-managed fleet workers that boot from a base image with no studio software on it; the fleet scales workers out as tasks queue and back in when they drain | [The cloud-worker constraint](#the-cloud-worker-constraint) |
 | A NAS every render node mounts | Software published to an S3 Conda channel and cached per worker host; shot assets uploaded as job attachments | [`studio/`](studio/), [Getting software onto the worker](#getting-software-onto-the-worker) |
 | Your job/task graph (frames, then comp, then publish) | An Open Job Description step graph with per-step status, logs, and retries | [`job_bundle/`](job_bundle/blender_shot_render/) |
-| Per-frame task distribution | A step that fans out into one task per frame, scheduled across the fleet | [Post-render work as separate steps](#post-render-work-as-separate-retryable-steps) |
+| Per-frame task distribution | A step with one task per frame, scheduled across the fleet | [Post-render work as separate steps](#post-render-work-as-separate-retryable-steps) |
 | Your "set project" / context tool | The `studio_pipe` launcher, which resolves the config hierarchy and exports context as environment variables | [`studio_pipe`](studio_pipe/) |
 | Your "submit to farm" button | `studio-pipe submit` plus a preSubmission hook that fills the job's parameters from context | [A static, parameterized bundle](#a-static-parameterized-bundle) |
 | A plugin deploy/install step | Package the plugin as a Conda package alongside the DCC; the queue environment installs both and the render step enables it | [Delivering plugins](#delivering-plugins) |
@@ -155,7 +155,7 @@ conda_recipes/   recipes for the studio's software (Blender + the add-on)
 tools/           make_sample_assets.py (generates the sample .blend shots)
 ```
 
-[`studio/`](studio/) stands in for shared storage, addressed through
+[`studio/`](studio/) represents shared storage, addressed through
 `STUDIO_ROOT`. Shot settings live in a config hierarchy (studio → project →
 sequence → shot) that the launcher merges into one resolved context per shot. It
 is ordinary layered production config, here so the launcher has something
@@ -208,7 +208,7 @@ Build the studio's software into packages and upload them to a channel on S3.
 [`rattler-build`](https://rattler.build/latest/) builds a package
 from a recipe, then `aws s3 sync` copies it up. `--test skip` skips the recipe's
 post-build test, which would try to install Blender from a channel your
-workstation cannot reach (Blender lives in the farm's `deadline-cloud` channel):
+workstation cannot reach (Blender is in the farm's `deadline-cloud` channel):
 
 ```bash
 rattler-build build --recipe conda_recipes/moonrise_scatter-1.0.0/recipe/recipe.yaml \
@@ -230,7 +230,7 @@ channel).
 The install is cached on each worker. The first job on a worker downloads and
 installs the software; later jobs requesting the same software reuse that install
 and start rendering in seconds. A large DCC is downloaded once per worker rather
-than once per job, and each submission only has to carry the shot's `.blend` and
+than once per job, and each submission only needs the shot's `.blend` and
 scripts.
 
 ### Delivering plugins
@@ -251,11 +251,11 @@ a license conflict. To package a real third-party add-on, see
 
 ### Passing shot context as environment variables
 
-The launcher hands a shot's context to the processes it starts as environment
+The launcher passes a shot's context to the processes it starts as environment
 variables (`SHOT_FRAME_RANGE`, `SHOT_RESOLUTION_X`, `FLOW_PROJECT_ID`, and so
 on), the interface a DCC launcher already speaks.
 
-Environment variables carry shot context to a process, but the config owns it.
+Environment variables pass shot context to a process, but the config defines it.
 Take resolution. It looks like an environment setting, but it is a property
 of the shot: it lives in the shot config, the launcher exports it as
 `SHOT_RESOLUTION_X`, and the render script applies it to the scene. Reserve
@@ -272,7 +272,7 @@ submits without re-typing the project id or asset name.
 The render job is an Open Job Description bundle in
 [`job_bundle/blender_shot_render/`](job_bundle/blender_shot_render/). At submit
 time the launcher fills the bundle's parameters from the resolved context and
-submits the bundle as it sits on disk. It never generates or edits the template.
+submits the bundle on disk unchanged. It never generates or edits the template.
 Because the bundle is static, you can read, diff, and
 code-review it, and a reviewer sees exactly what a submission will run. Only the
 parameter values vary between submissions.
@@ -290,7 +290,7 @@ work.
 
 ### Job attachments
 
-Job attachments are how per-job files travel between the studio and the worker.
+Job attachments are how per-job files are copied between the studio and the worker.
 On submit, the client uploads the job's input files (here, the shot's `.blend`)
 to S3. The worker downloads them before the job runs, and uploads the job's
 outputs back to S3 when it finishes. This mechanism replaces the shared
@@ -300,20 +300,20 @@ You configure the S3 bucket once on the queue. After that the client and worker
 move files in and out for you. Because there is no shared filesystem to maintain,
 job attachments scale to many concurrent jobs, and you pay only for the S3
 storage and requests you use. Uploads are content-addressed: a file is stored
-under a hash of its contents. Re-submitting an unchanged asset uploads nothing,
-and two shots that reference the same texture or cache keep a single copy on S3.
+under a hash of its contents. Re-submitting an unchanged asset doesn't upload it
+again, and two shots that reference the same texture or cache share one copy on S3.
 
 Getting outputs back onto the studio drive is the [Syncing renders
 back](#syncing-renders-back) step below.
 
 ### Post-render work as separate, retryable steps
 
-`RenderShot` fans out into one task per frame. Each frame is a pure function of
+`RenderShot` runs one task per frame. Each frame is a pure function of
 its frame number (the subject's rotation is derived from it), so the tasks are
 independent and reproducible. Modeling the encode, thumbnail, and publish as
-separate steps gives each its own status and logs, its own retry (a Flow publish
-that fails on a brief network blip is retried without re-rendering a frame), and
-its own scheduling. The movie and thumbnail use Blender's bundled FFmpeg and image
+separate steps gives each step separate status and logs, a separate retry (a
+Flow publish that fails on a brief network blip is retried without re-rendering a
+frame), and separate scheduling. The movie and thumbnail use Blender's bundled FFmpeg and image
 writers, so the only software the job needs is Blender and its add-on.
 
 ### Credentials via Secrets Manager and the queue role
@@ -322,7 +322,7 @@ writers, so the only software the job needs is Blender and its add-on.
 Secrets Manager using the worker's queue role (the AWS identity a queue's jobs
 run as, carrying a set of permissions), granted permission to read that one
 secret. The credential never appears in the repository, the submission output, or
-the job's details in the Deadline Cloud console. Rotating it touches no job.
+the job's details in the Deadline Cloud console. You can rotate it without changing any jobs.
 
 ### Syncing renders back
 
@@ -336,7 +336,7 @@ this sample submits each shot with its `OutputDir` set to
 `studio/renders/<shot_id>`, those outputs land straight on the shared drive.
 
 `studio-pipe autodownload` wraps that command. Given `--job-id` it first runs
-`deadline job wait` so submitting and then fetching a shot is a single command,
+`deadline job wait` so submitting and then fetching a shot is one command,
 then syncs. Without `--job-id` it syncs every newly finished output in the queue,
 resuming where its last run left off; a studio runs this mode continuously, on a
 schedule.
@@ -355,7 +355,7 @@ guide covers that case.
 - A Deadline Cloud farm and queue backed by a Linux service-managed fleet. New
   to Deadline Cloud entirely? Start with the
   [getting started guide](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/getting-started.html),
-  or stand up a farm from this repository's
+  or deploy a farm from this repository's
   [CloudFormation](../../cloudformation/) or [Terraform](../../terraform/)
   templates.
 - The Conda queue environment
@@ -420,7 +420,7 @@ blender --background --python tools/make_sample_assets.py   # sample only: gener
 
 A "set project" step then puts the Flow context in the environment. The secret's
 ARN (its full AWS resource identifier, shown when you create the secret) is a
-stable studio-wide value, so a studio's tooling exports it for every artist; the
+stable studio-wide value that a studio's tooling can export for every artist. The
 project id varies per show and can instead live in `project.yaml`. Variables
 exported here win over the shot config's values.
 
@@ -473,7 +473,7 @@ file to change here or the Deadline Cloud docs to read.
 
 ### Bring your own licensed software
 
-Blender needs no license server, so this sample has none. Real DCCs and
+Blender doesn't need a license server, so this sample doesn't include one. Real DCCs and
 renderers (Maya, Nuke, Houdini, V-Ray, Arnold) check out floating licenses,
 and a cloud worker has to reach a license server to get one. Deadline Cloud can
 serve usage-based licensing for supported products, or route to your own license
@@ -518,7 +518,7 @@ that match the work, such as GPU instances for GPU rendering. See the fleet and
 auto scaling topics in the
 [Deadline Cloud User Guide](https://docs.aws.amazon.com/deadline-cloud/latest/userguide/)
 (search for "service-managed fleets", "auto scaling", and "worker instance
-types"). Fleet sizing is queue configuration and needs no change to the bundle.
+types"). Fleet sizing is queue configuration and doesn't require changes to the bundle.
 
 ### Integrate a different production tracker
 
