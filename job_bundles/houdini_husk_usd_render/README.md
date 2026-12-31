@@ -38,7 +38,7 @@ When using a customer-managed fleet you may use job attachments or alternatively
 
 ### Automatic Dependency Discovery (Submission Hook)
 
-This job bundle includes a **pre-submission hook** (`hooks.yaml`) that automatically discovers all USD file dependencies (textures, materials, sublayers, references, etc.) and adds them as job attachments before submission. No manual file attachment is needed.
+This job bundle includes a **pre-submission hook** (`hooks.yaml`) that automatically discovers all USD file dependencies (textures, materials, sublayers, references, etc.) and adds them as job attachments before submission. You don't need to attach files manually.
 
 To use the hook:
 
