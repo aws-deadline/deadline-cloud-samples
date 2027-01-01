@@ -249,6 +249,9 @@ Task logs are in the queue's CloudWatch log group, and worker logs are in the fl
 ## Related resources
 
 - [LeRobot LIBERO documentation](https://huggingface.co/docs/lerobot/en/libero)
+- [One task per episode (draft)](job_bundle_episode_outputs/), a variant of this job bundle that
+  reports each episode's result as output values. It needs a runtime for a draft Open Job
+  Description RFC and doesn't run on Deadline Cloud today
 - [MuJoCo hand sweep](../mujoco/), a CPU MuJoCo sample that uses the Docker queue environment
 - [Blender GPU container](../blender/blender-aswf-ci-base/), another GPU container sample
 - [Host configuration scripts](../../host_configuration_scripts/)

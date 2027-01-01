@@ -1,0 +1,154 @@
+# LIBERO policy evaluation, one task per episode (draft)
+
+A variant of the [LIBERO policy evaluation](../README.md) job bundle that makes every episode its own
+task and reports each episode's result as typed output values instead of files to parse. Choose it to
+try output variables for Steps, a draft addition to
+[Open Job Description](https://github.com/OpenJobDescription/openjd-specifications/wiki), on a real
+evaluation.
+
+> **This bundle does not run on AWS Deadline Cloud today.** It needs an Open Job Description runtime
+> that implements draft RFC 0012 (output variables for Steps) and the draft `CONTROL_FLOW` extension
+> that the RFC belongs to. The released `openjd` CLI (0.8.0) rejects the template with
+> `Unsupported extension names: CONTROL_FLOW, ENV_PARAMS`. To evaluate a policy on Deadline Cloud
+> now, use the [`job_bundle`](../job_bundle/) next to this one.
+
+## Features
+
+- **One task per episode.** `Suite`, `TaskId` and `Episode` are task parameters. `Episode` has the
+  type `CHUNK[INT]`. The runtime passes the script a range of episodes, such as `10-19`, and one
+  `lerobot-eval` process simulates the range in parallel.
+- **Output values for each episode.** The `Eval` step declares `outputVariables`. The script prints
+  one line for each episode and variable, and names the episode in brackets:
+
+  ```text
+  openjd_output_var: Success[12]=true
+  openjd_output_var: SumReward[12]=1.0
+  openjd_output_var: Video[12]="/path/to/output/libero_spatial/task_0/episodes_10-19/eval/videos/libero_spatial_0/eval_episode_2.mp4"
+  ```
+
+- **A value that can be missing.** `Video` is a `LIST[PATH]` with `collect: APPEND`. An episode with
+  a video reports one path. An episode without one reports no `Video` line, and its value is the
+  empty list `[]`.
+- **Job outputs.** `jobOutputDefinitions` computes `SuccessRate`, `AvgSumReward` and `EpisodeCount`
+  from the per-episode values. The job doesn't have an aggregation step.
+- **Episodes that don't depend on chunking.** Episode `k` uses LIBERO start state `k` and seed
+  `1000 + k`, whichever chunk runs it. Plain `lerobot-eval` starts every process at start state 0.
+
+## Prerequisites
+
+- The libero-eval-gpu image from the [parent sample's Setup](../README.md#setup).
+- An Open Job Description runtime that implements draft RFC 0012, with its `openjd` command
+  available inside the image. The template lists the extensions it uses: `EXPR`, `ENV_PARAMS`,
+  `CONTROL_FLOW` and `TASK_CHUNKING`.
+- A GPU for the default `Device=cuda`. `-p Device=cpu` runs the policy on the CPU, which is slower.
+
+## How it works
+
+1. The runtime splits the episodes of each suite and LIBERO task into chunks of `EpisodesPerChunk`
+   and runs the step's script once for each chunk.
+2. The script calls [`scripts/run_episodes.py`](scripts/run_episodes.py) with the chunk's range. It
+   starts `lerobot-eval` in the same process after changing two things: each simulator begins at
+   LIBERO start state `first episode + its index`, and the seed begins at `1000 + first episode`.
+3. Each time an episode starts, `run_episodes.py` records the start state it used in
+   `start_states.jsonl` and in the log. The chunk fails if an episode started from another state.
+4. When `lerobot-eval` finishes, `run_episodes.py` reads `eval_info.json` and prints the
+   `openjd_output_var` lines. The runtime checks each value against its declaration, and it keeps
+   the values only if the chunk succeeds.
+
+`lerobot-eval` names a video by the episode's position in its process, so the video of episode 12
+in chunk `10-19` is `eval_episode_2.mp4`. The `Video` output value is what ties a file to its episode.
+
+## Run
+
+Start a shell in the image with this directory mounted and the runtime's `openjd` on the `PATH`.
+This command evaluates `lerobot/smolvla_libero` on 2 LIBERO tasks of one suite, 20 episodes each in
+chunks of 10, on the CPU:
+
+```console
+openjd run template.yaml \
+  -p PolicyPath=lerobot/smolvla_libero -p ControlMode=relative -p EpisodeLength=0 \
+  -p CameraFlags=camera_mapping -p Device=cpu \
+  -p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10
+```
+
+The log shows the start state of each episode, then the values the runtime keeps:
+
+```text
+Episode(CHUNK[INT]) = 10-19
+start_state: {"episode": 12, "init_state": 12, "init_state_count": 50, "seed": 1012, "state_sha1": "57a641cd4148"}
+...
+Output Success[12] = true
+Output InitState[12] = 12
+...
+Job output SuccessRate = 65.0 %
+Job output AvgSumReward = 0.65
+Job output EpisodeCount = 40
+```
+
+That run took 6.5 minutes on a 48-core CPU host: 4 chunks of about 100 seconds each.
+
+To see an episode without a video, run all 20 episodes of a LIBERO task in one chunk with
+`-p EpisodesPerChunk=20`. `lerobot-eval` records the first 10 episodes of a process, so episodes 10
+to 19 report `Output Video[10] = []`.
+
+## Parameters and outputs
+
+The parameters match the [parent sample](../README.md#parameters-and-outputs), with these differences:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `Suites` | all four | LIBERO suites to run, as a list |
+| `Episodes` | `10` | Episodes per LIBERO task. Episode `k` uses start state `k` |
+| `EpisodesPerChunk` | `10` | Episodes that one `lerobot-eval` process runs |
+| `Device` | `cuda` | `cpu` runs the policy without a GPU |
+
+The bundle has no `DockerImage`, `MinSuccessRate` or `RunName` parameter and no `Aggregate` step.
+
+Output variables of the `Eval` step, one value per episode:
+
+| Name | Type | Meaning |
+|---|---|---|
+| `Success` | `BOOL` | Whether the episode succeeded |
+| `SumReward` | `FLOAT` | Sum of the rewards over the episode |
+| `MaxReward` | `FLOAT` | Largest single reward in the episode |
+| `InitState` | `INT` | Index of the LIBERO start state the episode used |
+| `Video` | `LIST[PATH]` | Video of the episode, or `[]` when none was recorded |
+
+Job outputs:
+
+| Name | Type | Meaning |
+|---|---|---|
+| `SuccessRate` | `FLOAT`, in `%` | Share of episodes that succeeded |
+| `AvgSumReward` | `FLOAT` | Mean of `SumReward` over all episodes |
+| `EpisodeCount` | `INT` | Number of episodes |
+
+Files:
+
+```text
+output/<suite>/task_<n>/episodes_<first>-<last>/
+├── eval/eval_info.json      per-episode results, from lerobot-eval
+├── eval/videos/...          rollout videos of the chunk's first 10 episodes
+└── start_states.jsonl       the LIBERO start state each episode used
+```
+
+## Limits
+
+- **Chunks are contiguous ranges.** `run_episodes.py` runs `first` to `last` and fails on any other
+  selection.
+- **Videos depend on the chunk size.** Only the first 10 episodes of a chunk have one.
+- **A failed chunk has no output values.** If `lerobot-eval` fails partway, the runtime drops the
+  values of every episode in the chunk.
+- **Scores can differ between chunk sizes.** The start state and the simulator seed follow the
+  episode. `lerobot-eval` also seeds its other random generators once for each process, from the
+  chunk's first episode. An episode can end differently when it runs in a different chunk. In the
+  CPU run above, 2 of the 40 episodes changed result between chunks of 10 and chunks of 20.
+- **LIBERO has 50 start states for each task.** `Episodes` stops at 50.
+
+For image licensing, cost, and how CPU and GPU scores differ, see the
+[parent sample](../README.md#security-cost-and-cleanup).
+
+## Related resources
+
+- [LIBERO policy evaluation](../README.md), the bundle that runs on Deadline Cloud today
+- [Task chunking job bundles](../../../job_bundles/task_chunking/), for `CHUNK[INT]` without output variables
+- [Open Job Description specification](https://github.com/OpenJobDescription/openjd-specifications/wiki)

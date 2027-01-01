@@ -1,0 +1,184 @@
+specificationVersion: 'jobtemplate-2023-09'
+# This template needs an Open Job Description runtime that implements draft RFC 0012
+# (output variables for Steps). It does not run on AWS Deadline Cloud today. See README.md.
+#
+# EXPR provides repr_sh(), which quotes each parameter value for the shell script below.
+# TASK_CHUNKING provides the CHUNK[INT] task parameter. CONTROL_FLOW provides outputVariables
+# and jobOutputDefinitions, and it requires ENV_PARAMS.
+extensions: [EXPR, ENV_PARAMS, CONTROL_FLOW, TASK_CHUNKING]
+name: LIBERO policy evaluation, one task per episode
+description: >-
+  Evaluates a LeRobot policy on the LIBERO benchmark. Every episode is one task with its own
+  output values. Episodes run in chunks, so one lerobot-eval process simulates a range of
+  episodes in parallel. Run the commands inside the libero-eval-gpu image.
+
+parameterDefinitions:
+- name: PolicyPath
+  type: STRING
+  default: lerobot/xvla-libero
+  description: Hugging Face repository of the policy. It must be baked into the image.
+- name: Suites
+  type: LIST[STRING]
+  default: [libero_spatial, libero_object, libero_goal, libero_10]
+  description: LIBERO suites to run.
+- name: TaskIds
+  type: STRING
+  default: "0-9"
+  description: LIBERO task indices to run in every suite, for example 0-9 or 0,3,5.
+- name: Episodes
+  type: INT
+  default: 10
+  minValue: 1
+  maxValue: 50
+  description: Episodes per LIBERO task. Each LIBERO task has 50 fixed start states, and episode k uses start state k.
+- name: EpisodesPerChunk
+  type: INT
+  default: 10
+  minValue: 1
+  maxValue: 50
+  description: >-
+    Episodes that one lerobot-eval process runs. lerobot-eval records a video for the first
+    10 episodes of a process, so a larger chunk leaves the rest without a video.
+- name: BatchSize
+  type: INT
+  default: 10
+  minValue: 1
+  description: Episodes simulated in parallel within one chunk.
+- name: Device
+  type: STRING
+  default: cuda
+  allowedValues: [cuda, cpu]
+  description: Where the policy runs. Use cpu to try the job on a host without a GPU.
+- name: NActionSteps
+  type: INT
+  default: 0
+  minValue: 0
+  description: >-
+    Actions executed per policy call. 0 keeps the checkpoint's own setting. 1 re-plans after
+    every action, as the SmolVLA paper does.
+- name: ControlMode
+  type: STRING
+  default: absolute
+  allowedValues: [relative, absolute]
+  description: LIBERO action parameterization. It must match the policy (absolute for X-VLA, relative for SmolVLA).
+- name: EpisodeLength
+  type: INT
+  default: 800
+  minValue: 0
+  description: Maximum steps per episode. 0 uses each suite's default.
+- name: CameraFlags
+  type: STRING
+  default: none
+  allowedValues: [none, camera_mapping]
+  description: >-
+    none keeps LIBERO's camera names (image, image2). camera_mapping renames them to
+    camera1 and camera2, which lerobot/smolvla_libero expects.
+- name: OutputDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: OUT
+  default: ./output
+  description: Where lerobot-eval's results and the rollout videos are written.
+  userInterface:
+    control: CHOOSE_DIRECTORY
+    label: Output Directory
+- name: JobScriptDir
+  type: PATH
+  objectType: DIRECTORY
+  dataFlow: IN
+  default: scripts
+  userInterface:
+    control: HIDDEN
+
+# Each value is computed from the Eval step's output variables, which hold one value per
+# episode across every suite and LIBERO task.
+jobOutputDefinitions:
+- name: SuccessRate
+  type: FLOAT
+  unit: "%"
+  description: Share of episodes that reached the task goal.
+  value: "{{ 100.0 * len([s for s in Steps.Eval.Output.Success if s]) / len(Steps.Eval.Output.Success) }}"
+- name: AvgSumReward
+  type: FLOAT
+  description: Mean of SumReward over all episodes.
+  value: "{{ sum(Steps.Eval.Output.SumReward) / len(Steps.Eval.Output.SumReward) }}"
+- name: EpisodeCount
+  type: INT
+  description: Number of episodes.
+  value: "{{ len(Steps.Eval.Output.Success) }}"
+
+steps:
+- name: Eval
+  hostRequirements:
+    amounts:
+    - name: amount.worker.gpu
+      min: 1
+    - name: amount.worker.memory
+      min: 49152
+  parameterSpace:
+    taskParameterDefinitions:
+    - name: Suite
+      type: STRING
+      range: "{{Param.Suites}}"
+    - name: TaskId
+      type: INT
+      range: "{{Param.TaskIds}}"
+    # One task per episode. The runtime hands the script a contiguous range of episodes,
+    # for example 10-19, and the script reports values for each episode in it.
+    - name: Episode
+      type: CHUNK[INT]
+      range: "0-{{Param.Episodes - 1}}"
+      chunks:
+        defaultTaskCount: "{{Param.EpisodesPerChunk}}"
+        rangeConstraint: CONTIGUOUS
+  outputVariables:
+  - name: Success
+    type: BOOL
+    description: Whether the episode reached the task goal.
+  - name: SumReward
+    type: FLOAT
+    description: Sum of the rewards over the episode.
+  - name: MaxReward
+    type: FLOAT
+    description: Largest single reward in the episode.
+  - name: InitState
+    type: INT
+    description: Index of the LIBERO start state the episode used.
+  # Zero or one value per episode. An episode without a video has the value [].
+  - name: Video
+    type: LIST[PATH]
+    collect: APPEND
+    maxLength: 1
+    objectType: FILE
+    description: Video of the episode. Empty when none was recorded.
+  script:
+    let:
+    - out_dir = Param.OutputDir / Task.Param.Suite / ('task_' + string(Task.Param.TaskId)) / ('episodes_' + string(Task.Param.Episode))
+    actions:
+      onRun:
+        command: bash
+        args: ['{{Task.File.Run}}']
+        # A chunk of 10 episodes takes a few minutes on a GPU. Stop a hung simulator
+        # before it keeps a worker busy.
+        timeout: 1800
+    embeddedFiles:
+    - name: Run
+      type: TEXT
+      data: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        ARGS=(--policy.path={{ repr_sh(Param.PolicyPath) }} --policy.device={{ repr_sh(Param.Device) }}
+              --env.control_mode={{ repr_sh(Param.ControlMode) }} --eval.batch_size={{Param.BatchSize}})
+        [ {{Param.NActionSteps}} -gt 0 ] && ARGS+=(--policy.n_action_steps={{Param.NActionSteps}})
+        [ {{Param.EpisodeLength}} -gt 0 ] && ARGS+=(--env.episode_length={{Param.EpisodeLength}})
+        if [ {{ repr_sh(Param.CameraFlags) }} = camera_mapping ]; then
+          ARGS+=('--env.camera_name_mapping={"agentview_image": "camera1", "robot0_eye_in_hand_image": "camera2"}')
+        fi
+
+        # run_episodes.py runs lerobot-eval for this range of episodes and prints one
+        # openjd_output_var line per episode and output variable.
+        python {{ repr_sh(Param.JobScriptDir / 'run_episodes.py') }} \
+          --suite {{ repr_sh(Task.Param.Suite) }} --task-id {{Task.Param.TaskId}} \
+          --episodes {{ repr_sh(string(Task.Param.Episode)) }} --output-dir {{ repr_sh(out_dir) }} \
+          -- "${ARGS[@]}"
