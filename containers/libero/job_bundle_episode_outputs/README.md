@@ -84,13 +84,17 @@ Docker those files belong to root. On a 48-core CPU host the command took about 
 For a larger run, 2 LIBERO tasks with 20 episodes each in chunks of 10, change the last line to
 `-p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10`. The log
 below is from such a job, started with a different `docker` command and its own `OutputDir`. It
-shows the start state of each episode, then the values the runtime keeps:
+shows the start state of each episode, then the values the runtime keeps. The time stamps are left
+out, and `...` marks skipped lines:
 
 ```text
 Episode(CHUNK[INT]) = 10-19
+...
 start_state: {"episode": 12, "init_state": 12, "init_state_count": 50, "seed": 1012, "state_sha1": "57a641cd4148"}
 ...
 Output Success[12] = true
+Output SumReward[12] = 1.0
+Output MaxReward[12] = 1.0
 Output InitState[12] = 12
 ...
 Job output SuccessRate = 65.0 %
