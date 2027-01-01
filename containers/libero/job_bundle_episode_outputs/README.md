@@ -82,8 +82,9 @@ The job writes its files to `output/` in this directory. The image's user is roo
 Docker those files belong to root. On a 48-core CPU host the command took about 3 minutes.
 
 For a larger run, 2 LIBERO tasks with 20 episodes each in chunks of 10, change the last line to
-`-p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10`. The log of
-that run shows the start state of each episode, then the values the runtime keeps:
+`-p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10`. The log
+below is from such a job, started with a different `docker` command and its own `OutputDir`. It
+shows the start state of each episode, then the values the runtime keeps:
 
 ```text
 Episode(CHUNK[INT]) = 10-19
@@ -97,7 +98,7 @@ Job output AvgSumReward = 0.65
 Job output EpisodeCount = 40
 ```
 
-That run took 6.5 minutes on a 48-core CPU host: 4 chunks of about 100 seconds each.
+That job took 6.5 minutes on a 48-core CPU host: 4 chunks of about 100 seconds each.
 
 To see an episode without a video, run all 20 episodes of a LIBERO task in one chunk with
 `-p EpisodesPerChunk=20`. `lerobot-eval` records the first 10 episodes of a process, so episodes 10
