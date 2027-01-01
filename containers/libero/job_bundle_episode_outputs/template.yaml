@@ -1,6 +1,6 @@
 specificationVersion: 'jobtemplate-2023-09'
 # This template needs an Open Job Description runtime that implements draft RFC 0012
-# (output variables for Steps). It does not run on AWS Deadline Cloud today. See README.md.
+# (output variables for Steps). The released openjd CLI (0.8.0) rejects it. See README.md.
 #
 # EXPR provides repr_sh(), which quotes each parameter value for the shell script below.
 # TASK_CHUNKING provides the CHUNK[INT] task parameter. CONTROL_FLOW provides outputVariables
@@ -9,8 +9,8 @@ extensions: [EXPR, ENV_PARAMS, CONTROL_FLOW, TASK_CHUNKING]
 name: LIBERO policy evaluation, one task per episode
 description: >-
   Evaluates a LeRobot policy on the LIBERO benchmark. Every episode is one task with its own
-  output values. Episodes run in chunks, so one lerobot-eval process simulates a range of
-  episodes in parallel. Run the commands inside the libero-eval-gpu image.
+  output values. Episodes run in chunks: one lerobot-eval process runs a range of episodes,
+  BatchSize of them at a time in parallel. Run the commands inside the libero-eval-gpu image.
 
 parameterDefinitions:
 - name: PolicyPath
@@ -158,8 +158,8 @@ steps:
       onRun:
         command: bash
         args: ['{{Task.File.Run}}']
-        # A chunk of 10 episodes takes a few minutes on a GPU. Stop a hung simulator
-        # before it keeps a worker busy.
+        # Stop a hung simulator before it keeps a worker busy. A chunk of 10 episodes took
+        # about 100 seconds on a 48-core CPU host. It has not been timed on a GPU.
         timeout: 1800
     embeddedFiles:
     - name: Run

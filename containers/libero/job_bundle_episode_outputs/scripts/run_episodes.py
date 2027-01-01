@@ -67,9 +67,12 @@ LiberoEnv.reset = reset_and_record
 
 def parse_range(text):
     """'10-19' -> (10, 19) and '7' -> (7, 7). A chunk must be one contiguous range."""
-    first, _, last = text.partition("-")
+    first, dash, last = text.partition("-")
     try:
-        first, last = int(first), int(last or first)
+        first = int(first)
+        last = int(last) if dash else first
+        if last < first:
+            raise ValueError
     except ValueError:
         sys.exit(f"Episodes must be one contiguous range such as 10-19, got {text!r}")
     return first, last

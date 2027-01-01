@@ -6,17 +6,18 @@ try output variables for Steps, a draft addition to
 [Open Job Description](https://github.com/OpenJobDescription/openjd-specifications/wiki), on a real
 evaluation.
 
-> **This bundle does not run on AWS Deadline Cloud today.** It needs an Open Job Description runtime
-> that implements draft RFC 0012 (output variables for Steps) and the draft `CONTROL_FLOW` extension
-> that the RFC belongs to. The released `openjd` CLI (0.8.0) rejects the template with
-> `Unsupported extension names: CONTROL_FLOW, ENV_PARAMS`. To evaluate a policy on Deadline Cloud
-> now, use the [`job_bundle`](../job_bundle/) next to this one.
+> **This bundle is a draft.** It needs an Open Job Description runtime that implements draft RFC 0012
+> (output variables for Steps) and the draft `CONTROL_FLOW` extension that the RFC belongs to. The
+> released `openjd` CLI (0.8.0) rejects the template with
+> `Unsupported extension names: CONTROL_FLOW, ENV_PARAMS`. The bundle has not been submitted to AWS
+> Deadline Cloud. To evaluate a policy on Deadline Cloud, use the [`job_bundle`](../job_bundle/)
+> next to this one.
 
 ## Features
 
 - **One task per episode.** `Suite`, `TaskId` and `Episode` are task parameters. `Episode` has the
   type `CHUNK[INT]`. The runtime passes the script a range of episodes, such as `10-19`, and one
-  `lerobot-eval` process simulates the range in parallel.
+  `lerobot-eval` process runs the range, `BatchSize` episodes at a time in parallel.
 - **Output values for each episode.** The `Eval` step declares `outputVariables`. The script prints
   one line for each episode and variable, and names the episode in brackets:
 
@@ -40,7 +41,8 @@ evaluation.
 - An Open Job Description runtime that implements draft RFC 0012, with its `openjd` command
   available inside the image. The template lists the extensions it uses: `EXPR`, `ENV_PARAMS`,
   `CONTROL_FLOW` and `TASK_CHUNKING`.
-- A GPU for the default `Device=cuda`. `-p Device=cpu` runs the policy on the CPU, which is slower.
+- A GPU for the default `Device=cuda`, or `-p Device=cpu` to run the policy on the CPU. The runs
+  described here used the CPU. This bundle has not run on a GPU yet.
 
 ## How it works
 
@@ -60,18 +62,28 @@ in chunk `10-19` is `eval_episode_2.mp4`. The `Video` output value is what ties 
 
 ## Run
 
-Start a shell in the image with this directory mounted and the runtime's `openjd` on the `PATH`.
-This command evaluates `lerobot/smolvla_libero` on 2 LIBERO tasks of one suite, 20 episodes each in
-chunks of 10, on the CPU:
+Run the job inside the image, with this directory mounted and the runtime's `openjd` on the `PATH`.
+The command below mounts a Linux `openjd` binary of the runtime into the container. It evaluates
+`lerobot/smolvla_libero` on one LIBERO task, 4 episodes in chunks of 2, on the CPU:
 
 ```console
-openjd run template.yaml \
-  -p PolicyPath=lerobot/smolvla_libero -p ControlMode=relative -p EpisodeLength=0 \
-  -p CameraFlags=camera_mapping -p Device=cpu \
-  -p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10
+cd containers/libero/job_bundle_episode_outputs
+OPENJD=<path-to-openjd-binary>
+
+docker run --rm -v "$PWD:/work" -w /work -v "$OPENJD:/usr/local/bin/openjd:ro" \
+  libero-eval-gpu:0.6.1-mj3.3.7 \
+  openjd run template.yaml \
+    -p PolicyPath=lerobot/smolvla_libero -p ControlMode=relative -p EpisodeLength=0 \
+    -p CameraFlags=camera_mapping -p Device=cpu \
+    -p 'Suites=["libero_spatial"]' -p TaskIds=0 -p Episodes=4 -p EpisodesPerChunk=2
 ```
 
-The log shows the start state of each episode, then the values the runtime keeps:
+The job writes its files to `output/` in this directory. The image's user is root, so with rootful
+Docker those files belong to root. On a 48-core CPU host the command took about 3 minutes.
+
+For a larger run, 2 LIBERO tasks with 20 episodes each in chunks of 10, change the last line to
+`-p 'Suites=["libero_spatial"]' -p TaskIds=0-1 -p Episodes=20 -p EpisodesPerChunk=10`. The log of
+that run shows the start state of each episode, then the values the runtime keeps:
 
 ```text
 Episode(CHUNK[INT]) = 10-19
@@ -136,16 +148,18 @@ output/<suite>/task_<n>/episodes_<first>-<last>/
 - **Chunks are contiguous ranges.** `run_episodes.py` runs `first` to `last` and fails on any other
   selection.
 - **Videos depend on the chunk size.** Only the first 10 episodes of a chunk have one.
-- **A failed chunk has no output values.** If `lerobot-eval` fails partway, the runtime drops the
-  values of every episode in the chunk.
+- **A failed chunk has no output values.** `run_episodes.py` prints the values after `lerobot-eval`
+  returns. If `lerobot-eval` fails, the script prints none. Episodes that finished before the
+  failure have no values either.
 - **Scores can differ between chunk sizes.** The start state and the simulator seed follow the
   episode. `lerobot-eval` also seeds its other random generators once for each process, from the
   chunk's first episode. An episode can end differently when it runs in a different chunk. In the
-  CPU run above, 2 of the 40 episodes changed result between chunks of 10 and chunks of 20.
+  larger CPU run, 2 of the 40 episodes changed result between chunks of 10 and chunks of 20.
 - **LIBERO has 50 start states for each task.** `Episodes` stops at 50.
 
-For image licensing, cost, and how CPU and GPU scores differ, see the
-[parent sample](../README.md#security-cost-and-cleanup).
+For how CPU and GPU scores differ, see [Comparing scores](../README.md#comparing-scores) in the
+parent sample. For image licensing and cost, see its
+[Security, cost, and cleanup](../README.md#security-cost-and-cleanup) section.
 
 ## Related resources
 
